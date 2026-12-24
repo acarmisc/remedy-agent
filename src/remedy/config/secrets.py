@@ -1,7 +1,11 @@
-"""Credentials come from files, or from the environment for local use.
+"""Where credentials come from. The first that is set wins:
 
-`REMEDY_<NAME>_FILE` wins over `REMEDY_<NAME>`. Files are read on every call, so a
-rotated Kubernetes or Key Vault mount is picked up without a restart.
+1. `REMEDY_<NAME>_FILE`: a file, for Kubernetes and Key Vault mounts.
+2. `REMEDY_<NAME>_SECRET_ID`: an AWS Secrets Manager id or ARN, for AgentCore, which
+   cannot mount secrets.
+3. `REMEDY_<NAME>`: the value itself, for local use.
+
+Nothing is cached, so rotation needs no restart.
 """
 
 from __future__ import annotations
@@ -34,11 +38,33 @@ def read_secret(name: Secret) -> str | None:
         if not value:
             raise RemedyError(f"REMEDY_{name.value}_FILE is empty")
         return value
+    secret_id = os.environ.get(f"REMEDY_{name.value}_SECRET_ID")
+    if secret_id:
+        return _from_secrets_manager(name, secret_id)
     return os.environ.get(f"REMEDY_{name.value}", "").strip() or None
+
+
+def _from_secrets_manager(name: Secret, secret_id: str) -> str:
+    import boto3
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    try:
+        response = boto3.client("secretsmanager").get_secret_value(SecretId=secret_id)
+    except (BotoCoreError, ClientError) as exc:
+        raise RemedyError(
+            f"cannot read REMEDY_{name.value}_SECRET_ID: {type(exc).__name__}"
+        ) from exc
+    value = str(response.get("SecretString", "")).strip()
+    if not value:
+        raise RemedyError(f"REMEDY_{name.value}_SECRET_ID holds no string value")
+    return value
 
 
 def require_secret(name: Secret) -> str:
     value = read_secret(name)
     if value is None:
-        raise RemedyError(f"set REMEDY_{name.value}_FILE or REMEDY_{name.value}")
+        raise RemedyError(
+            f"set REMEDY_{name.value}_FILE, REMEDY_{name.value}_SECRET_ID or "
+            f"REMEDY_{name.value}"
+        )
     return value

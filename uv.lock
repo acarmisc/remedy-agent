@@ -1597,6 +1597,7 @@ name = "remedy-agent"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "boto3" },
     { name = "httpx" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
@@ -1625,6 +1626,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "boto3", specifier = ">=1.40" },
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", specifier = ">=1.20" },
     { name = "opentelemetry-api", specifier = ">=1.27" },

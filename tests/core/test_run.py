@@ -297,3 +297,11 @@ def test_empty_allow_list_fixes_nothing() -> None:
     result = world.run()
     assert result.selected == 0
     assert result.skipped[0].reason == "rule not allowed"
+
+
+def test_repository_can_opt_out() -> None:
+    world = World()
+    world.run_object.narrow = lambda _mission, _sha: None
+    result = world.run()
+    assert result.ok
+    assert result.groups == ()

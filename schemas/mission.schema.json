@@ -1,0 +1,811 @@
+{
+  "$defs": {
+    "BudgetConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "minutes_per_run": {
+          "default": 90,
+          "exclusiveMinimum": 0,
+          "title": "Minutes Per Run",
+          "type": "number"
+        },
+        "tokens_per_group": {
+          "default": 400000,
+          "minimum": 1000,
+          "title": "Tokens Per Group",
+          "type": "integer"
+        },
+        "tokens_per_run": {
+          "default": 4000000,
+          "minimum": 1000,
+          "title": "Tokens Per Run",
+          "type": "integer"
+        },
+        "turns_per_attempt": {
+          "default": 40,
+          "minimum": 1,
+          "title": "Turns Per Attempt",
+          "type": "integer"
+        },
+        "usd_per_run": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Usd Per Run"
+        }
+      },
+      "title": "BudgetConfig",
+      "type": "object"
+    },
+    "CommandFixer": {
+      "additionalProperties": false,
+      "description": "A trusted, permissively licensed tool tried before the model.",
+      "properties": {
+        "command": {
+          "description": "May contain {paths}, replaced by quoted file paths",
+          "minLength": 1,
+          "title": "Command",
+          "type": "string"
+        },
+        "name": {
+          "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+          "title": "Name",
+          "type": "string"
+        },
+        "rules": {
+          "items": {
+            "pattern": "^[A-Za-z0-9_-]+:[A-Za-z0-9_.*-]+$",
+            "type": "string"
+          },
+          "title": "Rules",
+          "type": "array"
+        }
+      },
+      "required": [
+        "name",
+        "rules",
+        "command"
+      ],
+      "title": "CommandFixer",
+      "type": "object"
+    },
+    "DeliveryConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "branch_prefix": {
+          "default": "remedy/",
+          "pattern": "^[a-z0-9][a-z0-9-]*/$",
+          "title": "Branch Prefix",
+          "type": "string"
+        },
+        "draft": {
+          "default": true,
+          "title": "Draft",
+          "type": "boolean"
+        },
+        "labels": {
+          "default": [
+            "remedy"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Labels",
+          "type": "array"
+        },
+        "max_failures": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Max Failures",
+          "type": "integer"
+        },
+        "max_open_prs": {
+          "default": 3,
+          "minimum": 1,
+          "title": "Max Open Prs",
+          "type": "integer"
+        },
+        "merged_cooldown_days": {
+          "default": 7,
+          "minimum": 0,
+          "title": "Merged Cooldown Days",
+          "type": "integer"
+        },
+        "require_sonar_verification": {
+          "default": true,
+          "title": "Require Sonar Verification",
+          "type": "boolean"
+        },
+        "retry_after_days": {
+          "default": 14,
+          "minimum": 0,
+          "title": "Retry After Days",
+          "type": "integer"
+        },
+        "status_issue": {
+          "default": false,
+          "description": "Remember failures in a GitHub issue (Issues: write)",
+          "title": "Status Issue",
+          "type": "boolean"
+        }
+      },
+      "title": "DeliveryConfig",
+      "type": "object"
+    },
+    "FixConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "allow_test_changes": {
+          "default": false,
+          "title": "Allow Test Changes",
+          "type": "boolean"
+        },
+        "commands": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CommandFixer"
+          },
+          "title": "Commands",
+          "type": "array"
+        },
+        "llm": {
+          "default": true,
+          "title": "Llm",
+          "type": "boolean"
+        },
+        "max_attempts": {
+          "default": 3,
+          "maximum": 10,
+          "minimum": 1,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "max_changed_files": {
+          "default": 8,
+          "minimum": 1,
+          "title": "Max Changed Files",
+          "type": "integer"
+        },
+        "max_changed_lines": {
+          "default": 200,
+          "minimum": 1,
+          "title": "Max Changed Lines",
+          "type": "integer"
+        },
+        "protected_paths": {
+          "default": [],
+          "description": "Added to the built-in list, which cannot be removed",
+          "items": {
+            "type": "string"
+          },
+          "title": "Protected Paths",
+          "type": "array"
+        },
+        "skills": {
+          "default": [],
+          "description": "Extra skill directories inside the image or a mount",
+          "items": {
+            "type": "string"
+          },
+          "title": "Skills",
+          "type": "array"
+        }
+      },
+      "title": "FixConfig",
+      "type": "object"
+    },
+    "GroupConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "by": {
+          "default": "rule_and_module",
+          "enum": [
+            "rule",
+            "file",
+            "rule_and_module"
+          ],
+          "title": "By",
+          "type": "string"
+        },
+        "max_issues_per_pr": {
+          "default": 5,
+          "maximum": 50,
+          "minimum": 1,
+          "title": "Max Issues Per Pr",
+          "type": "integer"
+        },
+        "module_depth": {
+          "default": 2,
+          "description": "Leading directories that name a module",
+          "minimum": 0,
+          "title": "Module Depth",
+          "type": "integer"
+        }
+      },
+      "title": "GroupConfig",
+      "type": "object"
+    },
+    "Mode": {
+      "enum": [
+        "report",
+        "propose"
+      ],
+      "title": "Mode",
+      "type": "string"
+    },
+    "ModelConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "base_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Required unless provider is bedrock",
+          "title": "Base Url"
+        },
+        "default": {
+          "minLength": 1,
+          "title": "Default",
+          "type": "string"
+        },
+        "engine": {
+          "default": "harness",
+          "enum": [
+            "harness",
+            "sdk"
+          ],
+          "title": "Engine",
+          "type": "string"
+        },
+        "escalation": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Used from the second attempt on",
+          "title": "Escalation"
+        },
+        "max_output_tokens": {
+          "default": 16000,
+          "minimum": 256,
+          "title": "Max Output Tokens",
+          "type": "integer"
+        },
+        "prices": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Price"
+          },
+          "title": "Prices",
+          "type": "object"
+        },
+        "provider": {
+          "default": "litellm",
+          "enum": [
+            "litellm",
+            "openai_compatible",
+            "bedrock"
+          ],
+          "title": "Provider",
+          "type": "string"
+        },
+        "region": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Region"
+        }
+      },
+      "required": [
+        "default"
+      ],
+      "title": "ModelConfig",
+      "type": "object"
+    },
+    "PathFilter": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "default": [
+            "**"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allow",
+          "type": "array"
+        },
+        "deny": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Deny",
+          "type": "array"
+        }
+      },
+      "title": "PathFilter",
+      "type": "object"
+    },
+    "Price": {
+      "additionalProperties": false,
+      "description": "USD per million tokens.",
+      "properties": {
+        "cache_read": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Cache Read",
+          "type": "number"
+        },
+        "cache_write": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Cache Write",
+          "type": "number"
+        },
+        "input": {
+          "minimum": 0,
+          "title": "Input",
+          "type": "number"
+        },
+        "output": {
+          "minimum": 0,
+          "title": "Output",
+          "type": "number"
+        }
+      },
+      "required": [
+        "input",
+        "output"
+      ],
+      "title": "Price",
+      "type": "object"
+    },
+    "RepoConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "api_url": {
+          "default": "https://api.github.com",
+          "description": "https://HOST/api/v3 for GitHub Enterprise Server",
+          "title": "Api Url",
+          "type": "string"
+        },
+        "base": {
+          "default": "main",
+          "title": "Base",
+          "type": "string"
+        },
+        "git_url": {
+          "default": "https://github.com",
+          "title": "Git Url",
+          "type": "string"
+        },
+        "provider": {
+          "const": "github",
+          "default": "github",
+          "title": "Provider",
+          "type": "string"
+        },
+        "slug": {
+          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "title": "Slug",
+          "type": "string"
+        }
+      },
+      "required": [
+        "slug"
+      ],
+      "title": "RepoConfig",
+      "type": "object"
+    },
+    "RuleFilter": {
+      "additionalProperties": false,
+      "properties": {
+        "allow": {
+          "default": [],
+          "description": "Exact keys or 'repo:*'. Empty means nothing is fixed.",
+          "items": {
+            "pattern": "^[A-Za-z0-9_-]+:[A-Za-z0-9_.*-]+$",
+            "type": "string"
+          },
+          "title": "Allow",
+          "type": "array"
+        },
+        "deny": {
+          "default": [],
+          "items": {
+            "pattern": "^[A-Za-z0-9_-]+:[A-Za-z0-9_.*-]+$",
+            "type": "string"
+          },
+          "title": "Deny",
+          "type": "array"
+        }
+      },
+      "title": "RuleFilter",
+      "type": "object"
+    },
+    "SelectConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "max_issues_per_run": {
+          "default": 20,
+          "maximum": 500,
+          "minimum": 1,
+          "title": "Max Issues Per Run",
+          "type": "integer"
+        },
+        "paths": {
+          "$ref": "#/$defs/PathFilter",
+          "default": {
+            "allow": [
+              "**"
+            ],
+            "deny": []
+          }
+        },
+        "rules": {
+          "$ref": "#/$defs/RuleFilter",
+          "default": {
+            "allow": [],
+            "deny": []
+          }
+        },
+        "severities": {
+          "default": [
+            "BLOCKER",
+            "HIGH",
+            "MEDIUM"
+          ],
+          "items": {
+            "$ref": "#/$defs/Severity"
+          },
+          "title": "Severities",
+          "type": "array"
+        }
+      },
+      "title": "SelectConfig",
+      "type": "object"
+    },
+    "Severity": {
+      "enum": [
+        "BLOCKER",
+        "HIGH",
+        "MEDIUM",
+        "LOW",
+        "INFO"
+      ],
+      "title": "Severity",
+      "type": "string"
+    },
+    "SonarConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Read issues of this branch (Developer Edition+)",
+          "title": "Branch"
+        },
+        "mcp_url": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Official SonarQube MCP server; default {url}/mcp",
+          "title": "Mcp Url"
+        },
+        "path_prefix": {
+          "default": "",
+          "description": "Directory of the Sonar project inside the repository",
+          "title": "Path Prefix",
+          "type": "string"
+        },
+        "project": {
+          "minLength": 1,
+          "title": "Project",
+          "type": "string"
+        },
+        "source": {
+          "default": "web_api",
+          "enum": [
+            "web_api",
+            "mcp"
+          ],
+          "title": "Source",
+          "type": "string"
+        },
+        "timeout_seconds": {
+          "default": 30,
+          "exclusiveMinimum": 0,
+          "title": "Timeout Seconds",
+          "type": "number"
+        },
+        "url": {
+          "pattern": "^https?://[^\\s?#]+$",
+          "title": "Url",
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "project"
+      ],
+      "title": "SonarConfig",
+      "type": "object"
+    },
+    "TelemetryConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "capture_content": {
+          "default": false,
+          "description": "Put prompts and code in traces",
+          "title": "Capture Content",
+          "type": "boolean"
+        }
+      },
+      "title": "TelemetryConfig",
+      "type": "object"
+    },
+    "VerifyConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "build": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Build",
+          "type": "array"
+        },
+        "command_timeout_seconds": {
+          "default": 900,
+          "exclusiveMinimum": 0,
+          "title": "Command Timeout Seconds",
+          "type": "number"
+        },
+        "isolation": {
+          "default": "process",
+          "enum": [
+            "process",
+            "uid",
+            "sidecar"
+          ],
+          "title": "Isolation",
+          "type": "string"
+        },
+        "reports": {
+          "default": [],
+          "description": "Commands that write analyzer reports, for example Clippy",
+          "items": {
+            "type": "string"
+          },
+          "title": "Reports",
+          "type": "array"
+        },
+        "sandbox_uid": {
+          "default": 10002,
+          "minimum": 1000,
+          "title": "Sandbox Uid",
+          "type": "integer"
+        },
+        "scan_timeout_seconds": {
+          "default": 1800,
+          "exclusiveMinimum": 0,
+          "title": "Scan Timeout Seconds",
+          "type": "number"
+        },
+        "scanner_properties": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Extra sonar.* analysis properties",
+          "title": "Scanner Properties",
+          "type": "object"
+        },
+        "setup": {
+          "default": [],
+          "description": "Run once per checkout, for example dependency install",
+          "items": {
+            "type": "string"
+          },
+          "title": "Setup",
+          "type": "array"
+        },
+        "sidecar_socket": {
+          "default": "/run/remedy/workspace.sock",
+          "title": "Sidecar Socket",
+          "type": "string"
+        },
+        "sonar": {
+          "default": "auto",
+          "enum": [
+            "auto",
+            "branch",
+            "temp_project",
+            "none"
+          ],
+          "title": "Sonar",
+          "type": "string"
+        },
+        "temp_project_prefix": {
+          "default": "tmp-remedy-",
+          "minLength": 4,
+          "title": "Temp Project Prefix",
+          "type": "string"
+        },
+        "test": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Test",
+          "type": "array"
+        }
+      },
+      "title": "VerifyConfig",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "budget": {
+      "$ref": "#/$defs/BudgetConfig",
+      "default": {
+        "minutes_per_run": 90.0,
+        "tokens_per_group": 400000,
+        "tokens_per_run": 4000000,
+        "turns_per_attempt": 40,
+        "usd_per_run": null
+      }
+    },
+    "delivery": {
+      "$ref": "#/$defs/DeliveryConfig",
+      "default": {
+        "branch_prefix": "remedy/",
+        "draft": true,
+        "labels": [
+          "remedy"
+        ],
+        "max_failures": 3,
+        "max_open_prs": 3,
+        "merged_cooldown_days": 7,
+        "require_sonar_verification": true,
+        "retry_after_days": 14,
+        "status_issue": false
+      }
+    },
+    "fix": {
+      "$ref": "#/$defs/FixConfig",
+      "default": {
+        "allow_test_changes": false,
+        "commands": [],
+        "llm": true,
+        "max_attempts": 3,
+        "max_changed_files": 8,
+        "max_changed_lines": 200,
+        "protected_paths": [],
+        "skills": []
+      }
+    },
+    "group": {
+      "$ref": "#/$defs/GroupConfig",
+      "default": {
+        "by": "rule_and_module",
+        "max_issues_per_pr": 5,
+        "module_depth": 2
+      }
+    },
+    "mission": {
+      "pattern": "^[a-z0-9][a-z0-9-]{0,62}$",
+      "title": "Mission",
+      "type": "string"
+    },
+    "mode": {
+      "$ref": "#/$defs/Mode",
+      "default": "report"
+    },
+    "model": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ModelConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "repo": {
+      "$ref": "#/$defs/RepoConfig"
+    },
+    "select": {
+      "$ref": "#/$defs/SelectConfig",
+      "default": {
+        "max_issues_per_run": 20,
+        "paths": {
+          "allow": [
+            "**"
+          ],
+          "deny": []
+        },
+        "rules": {
+          "allow": [],
+          "deny": []
+        },
+        "severities": [
+          "BLOCKER",
+          "HIGH",
+          "MEDIUM"
+        ]
+      }
+    },
+    "sonar": {
+      "$ref": "#/$defs/SonarConfig"
+    },
+    "telemetry": {
+      "$ref": "#/$defs/TelemetryConfig",
+      "default": {
+        "capture_content": false
+      }
+    },
+    "verify": {
+      "$ref": "#/$defs/VerifyConfig",
+      "default": {
+        "build": [],
+        "command_timeout_seconds": 900.0,
+        "isolation": "process",
+        "reports": [],
+        "sandbox_uid": 10002,
+        "scan_timeout_seconds": 1800.0,
+        "scanner_properties": {},
+        "setup": [],
+        "sidecar_socket": "/run/remedy/workspace.sock",
+        "sonar": "auto",
+        "temp_project_prefix": "tmp-remedy-",
+        "test": []
+      }
+    }
+  },
+  "required": [
+    "mission",
+    "sonar",
+    "repo"
+  ],
+  "title": "Mission",
+  "type": "object"
+}

@@ -1,0 +1,65 @@
+# Shared defaults. Layered under a mission file: built-in model defaults < this file
+# < mission file. Lists replace, mappings merge key by key.
+# Combine with any mission file: load_mission(mission, defaults=examples/defaults.yaml)
+
+sonar:
+  url: https://sonarqube.example.internal
+  source: web_api
+  timeout_seconds: 30
+
+repo:
+  provider: github
+  api_url: https://api.github.com   # https://HOST/api/v3 for GitHub Enterprise Server
+  git_url: https://github.com
+  base: main
+
+select:
+  severities: [BLOCKER, HIGH, MEDIUM]
+  max_issues_per_run: 20
+
+group:
+  by: rule_and_module
+  module_depth: 2
+  max_issues_per_pr: 5
+
+fix:
+  llm: true
+  max_attempts: 3
+  max_changed_files: 8
+  max_changed_lines: 200
+  allow_test_changes: false
+
+verify:
+  sonar: auto
+  command_timeout_seconds: 900
+  scan_timeout_seconds: 1800
+  isolation: process
+
+budget:
+  tokens_per_group: 400000
+  tokens_per_run: 4000000
+  minutes_per_run: 90
+  turns_per_attempt: 40
+  # usd_per_run: 25        # needs model.prices for every model named below
+
+delivery:
+  draft: true
+  max_open_prs: 3
+  labels: [remedy]
+  merged_cooldown_days: 7
+  retry_after_days: 14
+  max_failures: 3
+  require_sonar_verification: true
+
+model:
+  provider: litellm
+  base_url: https://litellm.example.internal/v1
+  default: claude-sonnet-5-6
+  escalation: claude-opus-5-6
+  engine: harness
+  max_output_tokens: 16000
+  # Fill from your price list, USD per million tokens. Empty means cost is not tracked.
+  prices: {}
+
+telemetry:
+  capture_content: false

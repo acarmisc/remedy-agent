@@ -1,0 +1,46 @@
+# Python service: Sonar findings that ruff can fix mechanically, with the model as
+# fallback. Report mode until you switch to `propose` after a dry run.
+mission: python-service
+mode: report            # report | propose (propose opens draft pull requests)
+
+sonar:
+  project: acme_python-service
+  # branch: main        # reads one branch; needs Developer Edition or higher
+  path_prefix: ""       # set when the Sonar project covers a subdirectory
+
+repo:
+  slug: acme/python-service
+  base: main
+
+select:
+  rules:
+    # Exact keys. An empty list means nothing is selected.
+    allow:
+      - python:S1481    # unused local variable -> ruff F841
+      - python:S1128    # unnecessary import -> ruff F401
+  paths:
+    allow: ["src/**", "tests/**"]
+    deny: ["**/migrations/**", "**/generated/**"]
+
+fix:
+  commands:
+    # Command fixers run before the model. They need a trusted ruff on PATH.
+    # --isolated ignores every config file: the workspace is untrusted and its
+    # pyproject.toml must not change which rules run or how they fix.
+    - name: ruff-unused-import
+      rules: ["python:S1128"]
+      command: "ruff check --isolated --no-cache --select F401 --fix {paths}"
+    # F841 has only an unsafe fix in ruff: removing the assignment can drop a call
+    # that has side effects, so the flag is required and the change still goes
+    # through verification and review.
+    - name: ruff-unused-local
+      rules: ["python:S1481"]
+      command: "ruff check --isolated --no-cache --select F841 --fix --unsafe-fixes {paths}"
+  llm: true
+  max_changed_lines: 120
+
+verify:
+  # Sonar rescans the tree after the fix; the same command must pass before a PR.
+  setup: ["uv sync --frozen"]
+  build: []
+  test: ["uv run --frozen pytest -q"]

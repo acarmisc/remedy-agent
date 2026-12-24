@@ -1,0 +1,95 @@
+{
+  "additionalProperties": false,
+  "description": "`.remedy.yaml` in the target repository. It is untrusted: it can only narrow.",
+  "properties": {
+    "deny_paths": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Deny Paths",
+      "type": "array"
+    },
+    "deny_rules": {
+      "default": [],
+      "items": {
+        "pattern": "^[A-Za-z0-9_-]+:[A-Za-z0-9_.*-]+$",
+        "type": "string"
+      },
+      "title": "Deny Rules",
+      "type": "array"
+    },
+    "enabled": {
+      "default": true,
+      "title": "Enabled",
+      "type": "boolean"
+    },
+    "max_changed_files": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Changed Files"
+    },
+    "max_changed_lines": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Changed Lines"
+    },
+    "max_issues_per_pr": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Issues Per Pr"
+    },
+    "max_issues_per_run": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Issues Per Run"
+    },
+    "max_open_prs": {
+      "anyOf": [
+        {
+          "minimum": 1,
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Max Open Prs"
+    }
+  },
+  "title": "RepoOverrides",
+  "type": "object"
+}

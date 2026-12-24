@@ -102,7 +102,7 @@ class Run:
     matches: GlobMatch
     run_commands: CheckCommands
     make_tools: Callable[[Workspace], Tools]
-    narrow: Callable[[Mission, str], Mission] = lambda mission, _sha: mission
+    narrow: Callable[[Mission, str], Mission | None] = lambda mission, _sha: mission
     cancel: threading.Event = field(default_factory=threading.Event)
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
 
@@ -141,7 +141,11 @@ class Run:
         attempts: Sequence[Attempt] = ()
         if self.host is not None:
             state.base_sha = self.host.base_sha()
-            self.mission = self.narrow(self.mission, state.base_sha)
+            narrowed = self.narrow(self.mission, state.base_sha)
+            if narrowed is None:
+                log.info("the repository turned this mission off")
+                return
+            self.mission = narrowed
             pull_requests = self.host.pull_requests()
             attempts = self.host.load_attempts()
             self._report_totals(pull_requests)
