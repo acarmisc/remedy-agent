@@ -71,7 +71,7 @@ uses the Web API in both cases.
 
 Images: `ghcr.io/acarmisc/remedy-agent:<version>-runtime` holds Python and Node.js, for repositories in
 either language or both. `<version>-agentcore` is the same for AgentCore.
-Both are built and tried on amd64 and on arm64, and signed. AgentCore runs arm64 only.
+Both are built and tried on amd64 and on arm64, and signed. AgentCore uses arm64 by default.
 
 ## What it knows about a rule
 
