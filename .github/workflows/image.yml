@@ -185,7 +185,11 @@ jobs:
           for digest in *; do sources+=("${IMAGE}@sha256:${digest}"); done
           test "${#sources[@]}" -eq 2
           names=()
-          for tag in $TAGS; do names+=(--tag "${IMAGE}:${tag}-${TARGET}"); done
+          for tag in $TAGS; do
+            names+=(--tag "${IMAGE}:${tag}-${TARGET}")
+            # The default image also gets the plain version, without a suffix.
+            if [ "$TARGET" = runtime ]; then names+=(--tag "${IMAGE}:${tag}"); fi
+          done
           docker buildx imagetools create "${names[@]}" "${sources[@]}"
           first="${IMAGE}:${TAGS%% *}-${TARGET}"
           # Read once: with pipefail, grep -q can fail the writer it stops reading from.
