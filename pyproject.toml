@@ -9,7 +9,7 @@ license-files = ["LICENSE", "NOTICE"]
 dependencies = [
     "strands-agents[openai,otel]>=1.71,<1.72",
     "strands-harness>=0.8,<0.9",
-    "mcp>=1.20",
+    "mcp>=2.3,<3",
     "pydantic>=2.8",
     "pyyaml>=6.0",
     "boto3>=1.40",
@@ -47,7 +47,7 @@ packages = ["src/remedy"]
 [tool.ruff]
 line-length = 88
 target-version = "py312"
-extend-exclude = ["evals/fixtures", ".agents"]
+extend-exclude = [".agents"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF", "S"]
@@ -55,13 +55,14 @@ ignore = ["S603", "S607"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S"]
+"evals/**" = ["S"]
 
 [tool.mypy]
 strict = true
 python_version = "3.12"
 mypy_path = "src"
 explicit_package_bases = true
-exclude = ["evals/fixtures/"]
+
 
 [[tool.mypy.overrides]]
 module = ["boto3.*", "botocore.*"]

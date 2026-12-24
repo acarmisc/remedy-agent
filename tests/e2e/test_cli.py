@@ -311,7 +311,8 @@ def test_servers_start_and_require_the_token(world: World, server: str) -> None:
         "accept": "application/json, text/event-stream",
     }
     if server == "serve":
-        path, body = "/invocations", {"mission": "absent"}
+        path = "/invocations"
+        body: dict[str, Any] = {"mission": "absent"}
     else:
         path = "/mcp"
         body = {
