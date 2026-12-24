@@ -174,7 +174,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Create the release
+      - name: Create or complete the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -186,5 +186,8 @@ jobs:
           awk -v heading="## ${TAG#v}" 'index($0, "## ") == 1 { keep = (index($0, heading) == 1); next } keep' \
             CHANGELOG.md > "$RUNNER_TEMP/notes.md"
           test -s "$RUNNER_TEMP/notes.md"
-          gh release create "$TAG" --verify-tag --title "remedy-agent ${TAG#v}" \
+          # The release exists already when the tag was created from the releases page.
+          action=create
+          if gh release view "$TAG" > /dev/null 2>&1; then action=edit; fi
+          gh release "$action" "$TAG" --verify-tag --title "remedy-agent ${TAG#v}" \
             --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
