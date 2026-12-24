@@ -22,6 +22,10 @@
         "memory": {
           "type": "string",
           "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|K|M|G|T)?$"
+        },
+        "ephemeral-storage": {
+          "type": "string",
+          "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|K|M|G|T)?$"
         }
       }
     },

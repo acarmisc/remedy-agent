@@ -39,7 +39,7 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 | `secrets.existingSecret`, `secrets.keys` | `""`, `[]` | Keys from: SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, GITHUB_TOKEN, LLM_API_KEY, API_TOKEN |
 | `serviceAccount.workloadIdentity` | disabled | Adds the client-id annotation. Enabling the pod label may mount the projected token into every container, the sidecar included. Check this on your cluster before enabling it. |
 | `podSecurity.agentUid`, `sidecarUid`, `fsGroup` | 10001, 10002, 10000 | Both containers can write `/work` through the shared group. |
-| `jobs.activeDeadlineSeconds` | 5400 | Hard stop for one run. |
+| `jobs.activeDeadlineSeconds` | 7200 | Hard stop for one run. |
 | `networkPolicy.egress` | `[]` (DNS only) | CIDR and port rules for GitHub, SonarQube and the LLM endpoint. |
 | `cilium.enabled`, `cilium.egressFqdns` | off | FQDN egress through a CiliumNetworkPolicy (Cilium only; 443/TCP). |
 | `telemetry.otlpEndpoint`, `environment` | `""` | Sets OTEL_* variables. Prompt capture stays off unless a mission sets `telemetry.capture_content`. |
@@ -57,11 +57,19 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 - `concurrencyPolicy: Forbid`, so two runs of one mission never overlap.
 - The sidecar's socket is group-writable (0660), so the agent can connect and nothing outside the pod can.
 
+## GKE
+
+See `values-examples/gke.yaml`. Two things differ from other clusters:
+
+- **DNS.** With NodeLocal DNSCache or Cloud DNS, pods ask a link-local address and not the `kube-dns`
+  pods, so the network policy must allow it. Autopilot always uses NodeLocal DNSCache.
+- **Disk on Autopilot.** A container that asks for nothing gets 1 GiB, and the checkout, the installed
+  packages and the scanner need more. Set `ephemeral-storage` for both containers.
+
 ## Known limits
 
 - The chart cannot prove that the sidecar has no secrets beyond what it renders. The tests check
   the rendered output when `helm` is available.
-- Helm and kubeconform were not run in the authoring environment. See the CI job `helm`.
 - `secrets.keys` files are 0440. Kubernetes applies `fsGroup` to secret volumes, so 0400 would be
   unreadable by uid 10001.
 - The Key Vault CSI driver's file mode is not set by this chart (the provider default applies). The

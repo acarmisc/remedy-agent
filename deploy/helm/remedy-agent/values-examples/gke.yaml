@@ -1,0 +1,58 @@
+# Example for Google Kubernetes Engine, Autopilot or Standard. Placeholders are marked CHANGE.
+fullnameOverride: remedy
+
+secrets:
+  existingSecret: remedy-agent-secrets
+  keys: [SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_TOKEN, LLM_API_KEY]
+
+missions:
+  first-fixes:
+    schedule: "0 3 * * 1-5"
+    timeZone: Europe/Rome
+    suspend: true   # start it by hand until you trust it
+    config:
+      mission: first-fixes
+      mode: propose
+      sonar:
+        url: https://sonarqube.CHANGE.example
+        project: CHANGE_project_key
+      repo:
+        slug: CHANGE-org/CHANGE-repo
+        base: main
+      select:
+        rules:
+          allow: ["typescript:S1128", "typescript:S7772"]
+        max_issues_per_run: 1
+      verify:
+        isolation: sidecar
+        setup: ["npm ci --no-audit --no-fund"]
+        build: ["npx --no-install tsc --noEmit"]
+        test: ["npm test"]
+      model:
+        provider: litellm
+        base_url: https://litellm.CHANGE.example/v1
+        default: CHANGE-model-name
+      delivery:
+        max_open_prs: 1
+
+# Autopilot gives 1 GiB of disk to a container that asks for nothing.
+resources:
+  requests: {cpu: 500m, memory: 2Gi, ephemeral-storage: 3Gi}
+  limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi}
+sidecar:
+  resources:
+    requests: {cpu: "1", memory: 4Gi, ephemeral-storage: 6Gi}
+    limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 6Gi}
+
+networkPolicy:
+  enabled: true
+  egress:
+    # NodeLocal DNSCache, then the metadata server that answers for Cloud DNS. Port 53 only:
+    # the credentials it serves on other ports stay out of reach.
+    - cidr: 169.254.20.10/32
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    - cidr: 169.254.169.254/32
+      ports: [{port: 53, protocol: UDP}, {port: 53, protocol: TCP}]
+    # GitHub, npm or PyPI, and any public endpoint. A SonarQube on another port needs its own rule.
+    - cidr: 0.0.0.0/0
+      ports: [{port: 443, protocol: TCP}]
