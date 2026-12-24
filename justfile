@@ -21,7 +21,7 @@ fmt:
     uv run ruff format .
 
 typecheck:
-    uv run mypy src tests
+    uv run mypy src tests evals
 
 test *args:
     uv run pytest {{ args }}
@@ -40,7 +40,7 @@ helm-lint:
 actionlint:
     docker run --rm -v "{{ justfile_directory() }}:/repo" -w /repo {{ actionlint_image }}
 
-# Build one target locally with every pinned version. Fails while a checksum is unpinned.
+# Build one target locally with every pinned version.
 image target="python":
     #!/usr/bin/env bash
     set -euo pipefail
@@ -59,6 +59,6 @@ image-multi target="python":
       "${args[@]}" --build-arg VERSION=dev --build-arg REVISION="{{ tag }}" \
       -t "{{ image }}:{{ tag }}-{{ target }}" .
 
-# Manual evals only (see .github/workflows/evals.yml). The runner reads REMEDY_EVAL_USD_CAP.
-evals cap="5":
-    REMEDY_EVAL_USD_CAP="{{ cap }}" uv run pytest evals -m eval
+# Harness against sdk on seeded cases. Calls a paid model: see evals/run.py for arguments.
+evals *args:
+    uv run python -m evals.run {{ args }}

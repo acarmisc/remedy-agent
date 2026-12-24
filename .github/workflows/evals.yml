@@ -51,6 +51,11 @@ jobs:
 
       - name: Run the evals
         env:
-          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
-          REMEDY_EVAL_USD_CAP: ${{ env.SPEND_CAP }}
-        run: just evals "$REMEDY_EVAL_USD_CAP"
+          REMEDY_LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          BASE_URL: ${{ vars.EVAL_BASE_URL }}
+          MODEL: ${{ vars.EVAL_MODEL }}
+          PRICE_IN: ${{ vars.EVAL_PRICE_IN }}
+          PRICE_OUT: ${{ vars.EVAL_PRICE_OUT }}
+        run: >-
+          uv run --frozen python -m evals.run --base-url "$BASE_URL" --model "$MODEL"
+          --price-in "$PRICE_IN" --price-out "$PRICE_OUT" --cap "$SPEND_CAP"
