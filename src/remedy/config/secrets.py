@@ -16,12 +16,12 @@ from remedy.core.ports import RemedyError
 class Secret(StrEnum):
     SONAR_READ = "SONAR_TOKEN"
     SONAR_SCAN = "SONAR_SCAN_TOKEN"
-    GITHUB_TOKEN = "GITHUB_TOKEN"
+    GITHUB_TOKEN = "GITHUB_TOKEN"  # noqa: S105
     GITHUB_APP_ID = "GITHUB_APP_ID"
     GITHUB_APP_INSTALLATION_ID = "GITHUB_APP_INSTALLATION_ID"
     GITHUB_APP_KEY = "GITHUB_APP_KEY"
     LLM_API_KEY = "LLM_API_KEY"
-    API_TOKEN = "API_TOKEN"
+    API_TOKEN = "API_TOKEN"  # noqa: S105
 
 
 def read_secret(name: Secret) -> str | None:

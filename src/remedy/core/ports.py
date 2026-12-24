@@ -8,7 +8,7 @@ configuration found there. Git metadata and credentials live outside it.
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator, Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Protocol
@@ -138,6 +138,11 @@ class Fixer(Protocol):
 
 
 class SonarVerifier(Protocol):
+    def prepare(self, *, timeout: float) -> None:
+        """Scan base_sha. Called before any model call, so that a broken scanner
+        costs no tokens. Raises RemedyError when verification is impossible."""
+        ...
+
     def verify(
         self, group: IssueGroup, workspace: Workspace, *, timeout: float
     ) -> Verification:
@@ -163,12 +168,14 @@ class CodeHost(Protocol):
         self,
         workspace: Workspace,
         *,
+        group: IssueGroup,
         branch: str,
         title: str,
         body: str,
         commit_message: str,
     ) -> PullRequest:
-        """Commit the tree on a new branch and open a PR.
+        """Commit the tree on a new branch and open a PR. The implementation appends
+        the machine-readable marker (group id, run id, fingerprints) to the body.
 
         Creating the branch is the lock between concurrent runs: raise
         BranchExistsError if it exists. If the PR cannot be opened, delete the branch
@@ -188,12 +195,13 @@ class Telemetry(Protocol):
     ) -> AbstractContextManager[None]: ...
 
     def issues(self, outcome: str, count: int = 1) -> None: ...
-    def pull_request(self, state: str) -> None: ...
+    def pull_request_opened(self) -> None: ...
+    def pull_request_totals(self, totals: Mapping[str, int]) -> None:
+        """Current number of the agent's PRs by state: a gauge, not a counter."""
+        ...
+
     def stopped(self, reason: str) -> None: ...
     def usage(self, model: str, usage: Usage) -> None: ...
     def verification(self, stage: str, seconds: float) -> None: ...
     def run_finished(self, ok: bool, seconds: float) -> None: ...
     def flush(self) -> None: ...
-
-
-Lines = Iterator[str]
