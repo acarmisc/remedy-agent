@@ -1,0 +1,210 @@
+name: image
+
+# Builds every target on its own architecture, without emulation, and tries it there.
+# With `tags` it also publishes one multi-architecture image per target. Called by ci (no
+# tags) and release. There is no `permissions` key on purpose: the caller decides what the
+# token may do, and ci gives it nothing but read access.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version written into the image
+        required: true
+        type: string
+      created:
+        description: Build time, ISO 8601
+        required: false
+        default: unknown
+        type: string
+      tags:
+        description: Space-separated tag prefixes, such as "0.1.0 0.1". Empty publishes nothing.
+        required: false
+        default: ""
+        type: string
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build:
+    name: ${{ matrix.target }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [runtime, agentcore]
+        arch: [amd64, arm64]
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Collect the build arguments
+        id: args
+        env:
+          VERSION: ${{ inputs.version }}
+          CREATED: ${{ inputs.created }}
+        run: |
+          {
+            echo "all<<END_OF_ARGS"
+            grep -E '^[A-Z0-9_]+=' deploy/versions.env
+            echo "VERSION=$VERSION"
+            echo "CREATED=$CREATED"
+            echo "REVISION=$GITHUB_SHA"
+            echo "SOURCE_URL=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+            echo END_OF_ARGS
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          load: true
+          provenance: false
+          tags: remedy-agent:test
+          build-args: ${{ steps.args.outputs.all }}
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.target }}-${{ matrix.arch }}
+
+      - name: Try the tools in the image
+        run: |
+          docker run --rm --read-only --tmpfs /tmp --user 10002:10000 --entrypoint sh remedy-agent:test -euc '
+            uname -m; java -version; sonar-scanner --version
+            python --version; uv --version; ruff --version
+            node --version; npm --version; pnpm --version; yarn --version; biome --version
+            printf "import fs from \"fs\";\nconsole.log(fs.sep);\n" > /tmp/a.ts
+            biome lint --config-path=/opt/remedy/biome --write --unsafe \
+              --only=style/useNodejsImportProtocol /tmp/a.ts
+            grep -q node:fs /tmp/a.ts'
+
+      - name: Start the image as it is
+        run: docker run --rm remedy-agent:test version
+
+      - name: Scan with Trivy
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: remedy-agent:test
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          format: table
+
+      - name: Log in to GHCR
+        if: inputs.tags != ''
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      # Same layers from the cache, now with SBOM and provenance, pushed without a tag.
+      - name: Push by digest
+        id: push
+        if: inputs.tags != ''
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/${{ matrix.arch }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+          build-args: ${{ steps.args.outputs.all }}
+          cache-from: type=gha,scope=${{ matrix.target }}-${{ matrix.arch }}
+
+      - name: Save the digest
+        if: inputs.tags != ''
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Hand the digest over
+        if: inputs.tags != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: digest-${{ matrix.target }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    name: publish ${{ matrix.target }}
+    if: inputs.tags != ''
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        target: [runtime, agentcore]
+    steps:
+      - name: Collect the digests
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: digest-${{ matrix.target }}-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Join both architectures under the tags
+        id: join
+        env:
+          TAGS: ${{ inputs.tags }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/digests"
+          sources=()
+          for digest in *; do sources+=("${IMAGE}@sha256:${digest}"); done
+          test "${#sources[@]}" -eq 2
+          names=()
+          for tag in $TAGS; do names+=(--tag "${IMAGE}:${tag}-${TARGET}"); done
+          docker buildx imagetools create "${names[@]}" "${sources[@]}"
+          first="${IMAGE}:${TAGS%% *}-${TARGET}"
+          for platform in linux/amd64 linux/arm64; do
+            docker buildx imagetools inspect "$first" | grep -q "Platform: *${platform}"
+          done
+          digest="$(docker buildx imagetools inspect "$first" --format '{{ .Manifest.Digest }}')"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # Signed by digest, so every tag that points at the image is covered.
+      - name: Sign (keyless)
+        env:
+          DIGEST: ${{ steps.join.outputs.digest }}
+        run: cosign sign --yes --recursive "${IMAGE}@${DIGEST}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.join.outputs.digest }}
+          push-to-registry: true

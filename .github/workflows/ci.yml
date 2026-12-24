@@ -48,7 +48,6 @@ jobs:
       - name: Tests (includes schema, workflow and chart checks)
         run: just test
 
-
       - name: Helm lint, render and validate every example
         env:
           KUBECONFORM: docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7
@@ -58,58 +57,10 @@ jobs:
         run: just actionlint
 
   image:
-    name: image ${{ matrix.target }} (amd64, no push)
+    name: image
     needs: checks
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
     permissions:
       contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [runtime, agentcore]
-    steps:
-      - name: Check out the repository
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Load pinned versions from deploy/versions.env
-        run: grep -E '^[A-Z0-9_]+=' deploy/versions.env >> "$GITHUB_ENV"
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Build for amd64 without pushing
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: deploy/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64
-          load: true
-          push: false
-          tags: remedy-agent:ci-${{ matrix.target }}
-          build-args: |
-            PYTHON_IMAGE=${{ env.PYTHON_IMAGE }}
-            UV_IMAGE=${{ env.UV_IMAGE }}
-            JAVA_IMAGE=${{ env.JAVA_IMAGE }}
-            SCANNER_IMAGE=${{ env.SCANNER_IMAGE }}
-            NODE_IMAGE=${{ env.NODE_IMAGE }}
-            RUFF_VERSION=${{ env.RUFF_VERSION }}
-            BIOME_VERSION=${{ env.BIOME_VERSION }}
-            PNPM_VERSION=${{ env.PNPM_VERSION }}
-            YARN_VERSION=${{ env.YARN_VERSION }}
-            VERSION=0.0.0-ci
-            REVISION=${{ github.sha }}
-            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-
-      - name: Scan the image with Trivy
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: remedy-agent:ci-${{ matrix.target }}
-          severity: HIGH,CRITICAL
-          ignore-unfixed: true
-          exit-code: "1"
-          format: table
+    uses: ./.github/workflows/image.yml
+    with:
+      version: 0.0.0-ci

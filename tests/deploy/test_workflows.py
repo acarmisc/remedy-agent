@@ -51,6 +51,10 @@ def test_every_uses_is_pinned_to_a_full_sha(path: Path) -> None:
 
 @pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
 def test_workflow_and_jobs_declare_permissions(path: Path) -> None:
+    if set(_triggers(path)) == {"workflow_call"}:
+        # A called workflow that asks for more than its caller has does not start.
+        assert "permissions" not in read_text(path).replace("`permissions`", "")
+        return
     assert "permissions" in _doc(path), f"{path.name} has no top-level permissions"
     for name, job in _jobs(path).items():
         assert "permissions" in job, f"{path.name}:{name} has no job-level permissions"
@@ -82,10 +86,22 @@ def test_release_gate_runs_before_images_and_publish() -> None:
     assert set(jobs["release"]["needs"]) >= {"verify", "images", "chart"}
 
 
-def test_release_builds_both_targets_for_both_architectures() -> None:
-    text = read_text(WORKFLOWS / "release.yml")
-    assert "linux/amd64,linux/arm64" in text
-    assert "[runtime, agentcore]" in text
+def test_both_architectures_are_built_natively() -> None:
+    build = _jobs(WORKFLOWS / "image.yml")["build"]["strategy"]["matrix"]
+    assert build["target"] == ["runtime", "agentcore"]
+    assert build["arch"] == ["amd64", "arm64"]
+    assert {i["arch"]: i["runner"] for i in build["include"]} == {
+        "amd64": "ubuntu-24.04",
+        "arm64": "ubuntu-24.04-arm",
+    }
+    assert "qemu" not in read_text(WORKFLOWS / "image.yml")
+
+
+def test_ci_builds_images_but_cannot_publish_them() -> None:
+    job = _jobs(WORKFLOWS / "ci.yml")["image"]
+    assert job["permissions"] == {"contents": "read"}
+    assert "tags" not in job["with"]
+    assert _jobs(WORKFLOWS / "release.yml")["images"]["with"]["tags"]
 
 
 def test_mirror_uses_oidc_and_no_stored_keys() -> None:
@@ -96,23 +112,6 @@ def test_mirror_uses_oidc_and_no_stored_keys() -> None:
 
 def test_evals_runs_only_in_the_gated_environment() -> None:
     assert _jobs(WORKFLOWS / "evals.yml")["evals"]["environment"] == "evals"
-
-
-@pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
-def test_image_build_passes_every_pin(name: str) -> None:
-    text = read_text(WORKFLOWS / name)
-    for key in (
-        "PYTHON_IMAGE",
-        "UV_IMAGE",
-        "JAVA_IMAGE",
-        "SCANNER_IMAGE",
-        "NODE_IMAGE",
-        "RUFF_VERSION",
-        "BIOME_VERSION",
-        "PNPM_VERSION",
-        "YARN_VERSION",
-    ):
-        assert f"{key}=${{{{ env.{key} }}}}" in text, f"{name} does not pass {key}"
 
 
 @pytest.mark.parametrize(

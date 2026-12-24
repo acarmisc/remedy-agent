@@ -27,11 +27,15 @@ FROM ${UV_IMAGE} AS uv
 # The jammy userland (glibc 2.35) is older than bookworm (2.36), so the copied JRE runs here.
 FROM ${JAVA_IMAGE} AS jre
 
-# The scanner is published for amd64 only. Its generic distribution is plain Java, so the
-# files run on arm64 with the JRE above. Nothing native may be copied from this stage.
-FROM --platform=linux/amd64 ${SCANNER_IMAGE} AS scanner
+# The scanner image is published for amd64 only, but its generic distribution is plain
+# Java and runs anywhere on the JRE above. Files are only copied out of it: a command in an
+# amd64 stage would need emulation on arm64.
+FROM --platform=linux/amd64 ${SCANNER_IMAGE} AS scanner-files
+
+FROM ${PYTHON_IMAGE} AS scanner
+COPY --from=scanner-files /opt/sonar-scanner /opt/sonar-scanner
 RUN set -eux; \
-    test -d /opt/sonar-scanner/bin; \
+    test -x /opt/sonar-scanner/bin/sonar-scanner; \
     if [ -d /opt/sonar-scanner/jre ]; then echo "scanner bundles a JRE: use the generic distribution" >&2; exit 1; fi; \
     if find /opt/sonar-scanner -type f -exec sh -c 'head -c 4 "$1" | grep -q "^.ELF"' _ {} \; -print | grep -q .; then \
       echo "scanner contains native binaries: it must be the generic Java distribution" >&2; exit 1; \

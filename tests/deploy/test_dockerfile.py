@@ -22,7 +22,7 @@ def _stage(name: str) -> str:
 
 
 def _stages() -> list[str]:
-    return re.findall(r"^FROM .* AS (\w+)$", _text(), re.MULTILINE)
+    return re.findall(r"^FROM .* AS ([\w-]+)$", _text(), re.MULTILINE)
 
 
 def test_stages_and_default_target() -> None:
@@ -57,7 +57,8 @@ def test_agent_venv_is_not_on_path_and_remedy_is_linked() -> None:
 
 def test_scanner_is_generic_and_checked_for_java_and_native_code() -> None:
     scanner = _stage("scanner")
-    assert "--platform=linux/amd64" in scanner
+    # No command may run in the amd64-only stage, or arm64 builds need emulation.
+    assert "RUN" not in _stage("scanner-files")
     assert "/opt/sonar-scanner/jre" in scanner
     assert "^.ELF" in scanner
 

@@ -27,9 +27,8 @@ jobs:
       KUBECONFORM: docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7
     outputs:
       version: ${{ steps.tag.outputs.version }}
-      minor: ${{ steps.tag.outputs.minor }}
       prerelease: ${{ steps.tag.outputs.prerelease }}
-      short_sha: ${{ steps.tag.outputs.short_sha }}
+      tags: ${{ steps.tag.outputs.tags }}
       created: ${{ steps.tag.outputs.created }}
     steps:
       - name: Check out the tag
@@ -51,12 +50,12 @@ jobs:
           version="${REF_NAME#v}"
           core="${version%%-*}"
           prerelease=false
-          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          tags="$version sha-$(git rev-parse --short=7 HEAD)"
+          if [[ "$version" == *-* ]]; then prerelease=true; else tags="$tags ${core%.*}"; fi
           {
             echo "version=$version"
-            echo "minor=${core%.*}"
+            echo "tags=$tags"
             echo "prerelease=$prerelease"
-            echo "short_sha=$(git rev-parse --short=7 HEAD)"
             echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
           } >> "$GITHUB_OUTPUT"
 
@@ -105,106 +104,19 @@ jobs:
       - name: Run the gate
         run: just check
 
-
   images:
-    name: image ${{ matrix.target }}
+    name: images
     needs: verify
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
-    strategy:
-      fail-fast: true
-      matrix:
-        target: [runtime, agentcore]
-    steps:
-      - name: Check out the tag
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-
-      - name: Load pinned versions from deploy/versions.env
-        run: grep -E '^[A-Z0-9_]+=' deploy/versions.env >> "$GITHUB_ENV"
-
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
-        with:
-          platforms: linux/amd64,linux/arm64
-
-      - name: Set up Buildx
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
-
-      - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Image tags
-        id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
-        with:
-          images: ghcr.io/${{ github.repository }}
-          flavor: |
-            latest=false
-          tags: |
-            type=raw,value=${{ needs.verify.outputs.version }}-${{ matrix.target }}
-            type=raw,value=${{ needs.verify.outputs.minor }}-${{ matrix.target }},enable=${{ needs.verify.outputs.prerelease == 'false' }}
-            type=raw,value=sha-${{ needs.verify.outputs.short_sha }}-${{ matrix.target }}
-          labels: |
-            org.opencontainers.image.title=remedy-agent
-            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
-
-      - name: Build and push multi-arch image
-        id: push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
-        with:
-          context: .
-          file: deploy/Dockerfile
-          target: ${{ matrix.target }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: mode=max
-          sbom: true
-          build-args: |
-            PYTHON_IMAGE=${{ env.PYTHON_IMAGE }}
-            UV_IMAGE=${{ env.UV_IMAGE }}
-            JAVA_IMAGE=${{ env.JAVA_IMAGE }}
-            SCANNER_IMAGE=${{ env.SCANNER_IMAGE }}
-            NODE_IMAGE=${{ env.NODE_IMAGE }}
-            RUFF_VERSION=${{ env.RUFF_VERSION }}
-            BIOME_VERSION=${{ env.BIOME_VERSION }}
-            PNPM_VERSION=${{ env.PNPM_VERSION }}
-            YARN_VERSION=${{ env.YARN_VERSION }}
-            VERSION=${{ needs.verify.outputs.version }}
-            REVISION=${{ github.sha }}
-            CREATED=${{ needs.verify.outputs.created }}
-            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
-          cache-from: type=gha,scope=release-${{ matrix.target }}
-          cache-to: type=gha,mode=max,scope=release-${{ matrix.target }}
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
-
-      # Sign by digest, so every tag that points at the image is covered.
-      - name: Sign the image (keyless)
-        env:
-          IMAGE: ghcr.io/${{ github.repository }}
-          DIGEST: ${{ steps.push.outputs.digest }}
-        run: cosign sign --yes "${IMAGE}@${DIGEST}"
-
-      - name: Attest build provenance
-        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
-        with:
-          subject-name: ghcr.io/${{ github.repository }}
-          subject-digest: ${{ steps.push.outputs.digest }}
-          push-to-registry: true
+    uses: ./.github/workflows/image.yml
+    with:
+      version: ${{ needs.verify.outputs.version }}
+      created: ${{ needs.verify.outputs.created }}
+      tags: ${{ needs.verify.outputs.tags }}
 
   chart:
     name: publish the Helm chart
