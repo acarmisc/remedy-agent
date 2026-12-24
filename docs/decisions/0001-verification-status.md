@@ -1,0 +1,24 @@
+# What is verified, and what is not
+
+As of 0.1.0.
+
+**Verified by tests that run here.** The real command line against a simulated Sonar API, a simulated
+GitHub API that writes real commits, git over HTTPS and a scripted model. A linter stands in for the
+Sonar scanner. Covered: a fix reaches a pull request; a fix that Sonar rejects, breaks tests or
+suppresses the rule does not; a second run opens no duplicate; termination cleans up; secrets reach
+neither output, prompts nor pull requests; isolation by sidecar and by uid.
+
+**Not verified.** Nothing below has run once:
+
+| What | How to check it |
+|---|---|
+| A real SonarQube, above all matching issues between two scans on Community Build | One mission in `report`, then `propose` with `max_issues_per_run: 1` |
+| A real GitHub repository and GitHub App | Same run, on a sandbox repository |
+| Fix quality with a real model | `just evals`, then review the first 20 pull requests |
+| Image builds, on both architectures | `ci` on GitHub |
+| `helm lint` and `helm template`. The templates were rendered with a small stand-in | `ci` on GitHub |
+| AKS with Workload Identity and Key Vault | Install with `values-examples/aks.yaml` |
+| AgentCore, its Scheduler target and `uid` isolation there | Deploy the template in a test account |
+| The Collector configuration and the metric names in the dashboard | Start the Collector and compare |
+
+Go to `propose` on a real repository only after the first two rows.

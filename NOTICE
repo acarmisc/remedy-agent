@@ -1,1 +1,13 @@
 remedy-agent
+Copyright 2026 Andrea Carmisciano
+
+.agents/skills holds unmodified skills for people and agents who develop this project.
+They are not part of the package or the images. Origin and commits are in
+.agents/skills/licenses/SOURCES.txt, licences next to it:
+- strands: strands-agents/harness-sdk
+- agents-build, agents-deploy, agents-harden, agents-debug: aws/agent-toolkit-for-aws
+- langfuse: langfuse/skills
+
+The images include third-party software under its own licence, among it SonarScanner CLI
+(LGPL-3.0) and Eclipse Temurin (GPL-2.0 with Classpath Exception). SonarScanner downloads
+analyzers from your SonarQube server at run time. Those are not distributed here.

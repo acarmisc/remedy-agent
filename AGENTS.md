@@ -13,5 +13,5 @@ One idea: the model only edits files. Everything else is deterministic Python.
 - Unit tests use no network. A security property without a test does not exist.
 - Comments explain a reason that the code cannot show. No narration.
 
-Gate: `uv run ruff check . && uv run ruff format --check . && uv run mypy src tests && uv run pytest`
+Gate: `uv run ruff check . && uv run ruff format --check . && uv run mypy src tests evals && uv run pytest`
 Commits: conventional, imperative (`feat(verify): ...`).

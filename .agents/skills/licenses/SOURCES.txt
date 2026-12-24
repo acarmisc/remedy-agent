@@ -1,0 +1,3 @@
+strands-agents/harness-sdk d6fa718a53526f8ee96624f2cd4eaabf3c7b6ec1
+aws/agent-toolkit-for-aws 854f7d923d2a5f61457c5df69d52f254afc3e476
+langfuse/skills e2b82c9d6b83520c1cba5476c98b3f9973f0d42d
