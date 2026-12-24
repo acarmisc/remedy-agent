@@ -103,6 +103,7 @@ jobs:
           ignore-unfixed: true
           exit-code: "1"
           format: table
+          trivyignores: deploy/trivyignore.yaml
 
       - name: Log in to GHCR
         if: inputs.tags != ''

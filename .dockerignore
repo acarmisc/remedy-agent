@@ -19,6 +19,8 @@ evals
 tests
 deploy/helm
 deploy/agentcore
+!deploy/agentcore/entry.sh
+deploy/trivyignore.yaml
 deploy/versions.env
 justfile
 catalog-info.yaml

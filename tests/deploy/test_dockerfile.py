@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from tests.deploy._files import DEPLOY, read_text
+from tests.deploy._files import DEPLOY, ROOT, load_yaml, read_text
 
 DOCKERFILE = DEPLOY / "Dockerfile"
 
@@ -83,3 +83,30 @@ def test_no_pipe_to_shell_and_no_unverified_download() -> None:
     text = _text()
     assert not re.search(r"\|\s*(ba)?sh\b", text)
     assert "curl" not in text
+
+
+def test_every_copied_file_reaches_the_build_context() -> None:
+    """The last matching line of .dockerignore wins, as in Docker."""
+    rules = [
+        line
+        for line in read_text(ROOT / ".dockerignore").splitlines()
+        if line and not line.startswith("#")
+    ]
+    copies = re.findall(r"^COPY (?!--from)(.+)$", _text(), re.M)
+    sources = [w for c in copies for w in c.split()[:-1] if not w.startswith("--")]
+    assert "deploy/agentcore/entry.sh" in sources
+    for source in sources:
+        assert (ROOT / source).exists(), source
+        ignored = False
+        for rule in rules:
+            pattern = rule.removeprefix("!")
+            if source == pattern or source.startswith(pattern + "/"):
+                ignored = not rule.startswith("!")
+        assert not ignored, source
+
+
+def test_scan_exceptions_are_narrow_and_expire() -> None:
+    entries = load_yaml(ROOT / "deploy/trivyignore.yaml")["vulnerabilities"]
+    for entry in entries:
+        assert entry["statement"] and entry["expired_at"], entry["id"]
+        assert all(p.endswith("/package.json") for p in entry["paths"]), entry["id"]

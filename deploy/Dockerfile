@@ -16,6 +16,7 @@ ARG RUFF_VERSION
 ARG BIOME_VERSION
 ARG PNPM_VERSION
 ARG YARN_VERSION
+ARG NPM_VERSION
 ARG VERSION=0.0.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
@@ -42,7 +43,10 @@ RUN set -eux; \
     fi
 
 # Node runs the repository's build and tests, Biome, and Sonar's analyzer on arm64.
+# npm is upgraded because the one in the image bundles vulnerable libraries.
 FROM ${NODE_IMAGE} AS node
+ARG NPM_VERSION
+RUN npm install --global --no-audit --no-fund "npm@${NPM_VERSION}"
 
 # Locked dependencies first, so source edits do not invalidate this layer. The project is
 # installed non-editable: the agent venv must not point back at /app/src.
