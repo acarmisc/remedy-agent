@@ -1,6 +1,6 @@
 """Builds the model and the agent for `engine: harness` or `engine: sdk`.
 
-Both engines get the same tools, system prompt, skills and deny-all sandbox. `harness`
+Both engines get the same tools, system prompt and deny-all sandbox. `harness`
 adds the context management that its published cost and accuracy figures rely on: large
 tool results move out of the conversation and stay retrievable. `sdk` is the plain loop,
 kept as a baseline for evals.
@@ -14,7 +14,6 @@ prompt. Its default prompt is not used either, because it tells the model to tru
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from pathlib import Path
 from typing import Any, Final, Literal
 
 from strands import Agent
@@ -23,7 +22,6 @@ from strands.models.bedrock import BedrockModel
 from strands.models.model import CacheConfig, Model
 from strands.models.openai import OpenAIModel
 from strands.tools.executors import SequentialToolExecutor
-from strands.vended_plugins.skills import AgentSkills, Skill
 from strands_harness import create_harness
 
 from remedy.config.models import ModelConfig
@@ -33,39 +31,16 @@ from remedy.fixers.sandbox import DenySandbox
 from remedy.fixers.tools import TOOL_NAMES
 
 Engine = Literal["harness", "sdk"]
-SKILL_TOOL: Final = "skills"
 CONTEXT_TOOL: Final = "retrieve_context"
 AGENT_NAME: Final = "remedy"
-BUILTIN_SKILLS_DIR: Final = Path(__file__).resolve().parent / "skills"
 TraceAttributes = Mapping[str, str | int | float | bool]
 
 
-def allowed_tool_names(engine: Engine, with_skills: bool) -> frozenset[str]:
+def allowed_tool_names(engine: Engine) -> frozenset[str]:
     names = set(TOOL_NAMES)
     if engine == "harness":
         names.add(CONTEXT_TOOL)
-    if with_skills:
-        names.add(SKILL_TOOL)
     return frozenset(names)
-
-
-def load_skills(extra_dirs: Sequence[str]) -> list[Skill]:
-    """Skills from the repository's skills directory and the mission's extra
-    directories. Both are operator-controlled. A repository never supplies skills.
-
-    A missing built-in directory is an error, not an empty set: a fixer that silently
-    loses its expert notes would fix worse without saying so.
-    """
-    if not BUILTIN_SKILLS_DIR.is_dir():
-        raise RemedyError(f"built-in skills directory is missing: {BUILTIN_SKILLS_DIR}")
-    skills: list[Skill] = []
-    for base in (BUILTIN_SKILLS_DIR, *(Path(d) for d in extra_dirs)):
-        if not base.is_dir():
-            raise RemedyError(f"skills directory is missing: {base}")
-        for child in sorted(base.iterdir()):
-            if child.is_dir() and (child / "SKILL.md").is_file():
-                skills.append(Skill.from_file(child, strict=True))
-    return skills
 
 
 def make_model(config: ModelConfig, model_id: str, tags: Sequence[str]) -> Model:
@@ -111,12 +86,10 @@ def build_agent(
     engine: Engine,
     model: Model,
     tools: Sequence[Any],
-    skills: Sequence[Skill],
     hooks: Sequence[HookProvider],
     system_prompt: str,
     trace_attributes: TraceAttributes,
 ) -> Agent:
-    plugin = AgentSkills(skills=list(skills), strict=True) if skills else None
     if engine == "harness":
         agent = create_harness(
             model=model,
@@ -128,7 +101,7 @@ def build_agent(
             background_tasks=False,
             caching=False,
             context_manager="auto",
-            skills=plugin if plugin is not None else False,
+            skills=False,
             mcp_servers=None,
             system_prompt=system_prompt,
             hooks=list(hooks),
@@ -144,7 +117,6 @@ def build_agent(
         agent = Agent(
             model=model,
             tools=list(tools),
-            plugins=[plugin] if plugin is not None else None,
             system_prompt=system_prompt,
             hooks=list(hooks),
             sandbox=DenySandbox(),
@@ -156,7 +128,7 @@ def build_agent(
             # that appears while a command runs as its descendant.
             tool_executor=SequentialToolExecutor(),
         )
-    expected = allowed_tool_names(engine, with_skills=plugin is not None)
+    expected = allowed_tool_names(engine)
     actual = frozenset(agent.tool_names)
     if actual != expected:
         extra = sorted(actual - expected)

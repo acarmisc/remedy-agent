@@ -1,37 +1,89 @@
-"""The seeded cases are sound: broken before, and passable by a correct fix."""
+"""The seeded cases are sound: a good fix passes, the obvious wrong one does not."""
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 
 import pytest
 
 from evals.cases import CASES, Case
-from evals.run import _passes
+from evals.run import passes
 
-SOLUTIONS = {
-    "unused-local-with-side-effect": (
-        "def skip_header(rows):\n    next(rows)\n    return list(rows)\n"
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+# name: (text to replace, good fix, careless fix that silences the rule)
+FIXES = {
+    "py-unused-local-with-side-effect": (
+        "    first = next(rows)\n",
+        "    next(rows)\n",
+        "",
     ),
-    "mutable-default": (
-        "def add(x, items=None):\n    items = [] if items is None else items\n"
-        "    items.append(x)\n    return items\n"
+    "py-mutable-default": (
+        "items=[]):\n",
+        "items=None):\n    if items is None:\n        items = []\n",
+        "items=None):\n    items = items or []\n",
     ),
-    "bare-except": (
-        "def number(text):\n    try:\n        return int(text)\n"
-        "    except (TypeError, ValueError):\n        return None\n"
+    "py-swallowed-cancellation": (
+        "log.append('closed')\n",
+        "log.append('closed')\n        raise\n",
+        "log.append('closed')\n        return None\n",
     ),
-    "collapsible-if": (
-        "def grade(score, bonus):\n    if (score > 50 or bonus) and score < 90:\n"
-        "        return 'mid'\n    return 'other'\n"
+    "py-return-in-finally": (
+        "        return data\n",
+        "    return data\n",
+        "    except KeyError:\n        pass\n    return data\n",
     ),
+    "py-late-binding": (
+        "lambda event: send(name, event)",
+        "lambda event, name=name: send(name, event)",
+        "lambda event: send(names[-1], event)",
+    ),
+    "py-regex-backtracking": (
+        r"r'^(\w+\s?)*$'",
+        r"r'^(?:\w+(?:\s\w+)*\s?)?$'",
+        r"r'^[\w\s]*$'",
+    ),
+    "ts-optional-chain-changes-result": (
+        "user && user.name",
+        "user?.name ?? null",
+        "user?.name",
+    ),
+    "ts-nullish-for-empty-text": ("", "", "??"),
+    "ts-map-parseint": (
+        "map(parseInt)",
+        "map((part) => Number.parseInt(part, 10))",
+        "map(Number)",
+    ),
+    "ts-sort-copies-and-compares": (
+        "[...values].sort()",
+        "[...values].sort((a, b) => a - b)",
+        "(values as number[]).sort((a, b) => a - b)",
+    ),
+    "ts-promise-escapes-try": (
+        "return fetchIt();",
+        "return await fetchIt();",
+        "return (fetchIt());",
+    ),
+    "ts-foreach-loses-errors": (
+        "items.forEach(async (item) => {\n    await save(item);\n  });",
+        "await Promise.all(items.map((item) => save(item)));",
+        "items.forEach((item) => {\n    void save(item).catch(() => {});\n  });",
+    ),
+    "ts-global-regex-state": ("/g;", "/;", "/y;"),
 }
 
 
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.name)
 def test_case(case: Case, tmp_path: Path) -> None:
-    target = tmp_path / "target.py"
+    old, good, careless = FIXES[case.name]
+    if case.name == "ts-nullish-for-empty-text":
+        old, good = "||", "||"
+    target = tmp_path / case.file
     target.write_text(case.source)
-    assert not _passes(case, tmp_path)
-    target.write_text(SOLUTIONS[case.name])
-    assert _passes(case, tmp_path)
+    assert passes(case, tmp_path) is case.decline
+    assert old in case.source
+    target.write_text(case.source.replace(old, good))
+    assert passes(case, tmp_path)
+    target.write_text(case.source.replace(old, careless))
+    assert not passes(case, tmp_path)

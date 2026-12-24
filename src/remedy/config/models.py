@@ -112,8 +112,10 @@ class FixConfig(Section):
         default=(), description="Added to the built-in list, which cannot be removed"
     )
     allow_test_changes: bool = False
-    skills: tuple[str, ...] = Field(
-        default=(), description="Extra skill directories inside the image or a mount"
+    playbooks: tuple[str, ...] = Field(
+        default=(),
+        description="Directories with your own python.md or javascript.md, added to "
+        "the built-in expert notes",
     )
 
 
@@ -126,7 +128,7 @@ class VerifyConfig(Section):
     test: tuple[str, ...] = ()
     reports: tuple[str, ...] = Field(
         default=(),
-        description="Commands that write analyzer reports, for example Clippy",
+        description="Commands that write analyzer reports, for example coverage",
     )
     scanner_properties: dict[str, str] = Field(
         default_factory=dict, description="Extra sonar.* analysis properties"

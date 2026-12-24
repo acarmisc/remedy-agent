@@ -15,6 +15,8 @@ from typing import Final
 
 from remedy.core.models import Issue, IssueGroup, RuleInfo
 from remedy.fixers._fs import FsError, Root
+from remedy.fixers.playbook import expert_notes
+from remedy.fixers.project import project_facts
 from remedy.fixers.untrusted import UNTRUSTED_RULE, wrap_untrusted
 
 MAX_PROMPT_CHARS: Final = 60_000
@@ -42,7 +44,12 @@ def _system_text() -> str:
 
 
 PROMPT_VERSION: Final = hashlib.sha256(
-    _system_text().encode("utf-8") + Path(__file__).read_bytes()
+    b"".join(
+        file.read_bytes()
+        for folder in ("prompts", "playbook", ".")
+        for file in sorted((Path(__file__).parent / folder).glob("*.*"))
+        if file.suffix == ".md" or file == Path(__file__)
+    )
 ).hexdigest()[:12]
 
 
@@ -63,6 +70,7 @@ def render_task(
     previous_diff: str,
     checks: Sequence[str],
     root: Root,
+    playbooks: Sequence[str] = (),
 ) -> str:
     shown = group.issues[:MAX_ISSUES]
     snippets = _snippets(root, shown)
@@ -74,6 +82,12 @@ def render_task(
     parts.append(
         "## Rules\n" + "\n\n".join(rule_blocks) if rule_blocks else "## Rules\n(none)"
     )
+    notes = expert_notes(group.rules, playbooks)
+    if notes:
+        parts.append("<expert-notes>\n" + notes + "\n</expert-notes>")
+    facts = project_facts(root, group.paths[0])
+    if facts:
+        parts.append("## Project\n" + wrap_untrusted(facts, "project manifests"))
     parts.append("## Issues")
     for index, issue in enumerate(shown, start=1):
         parts.append(f"{index}. " + _issue_block(issue) + "\n" + snippets[issue.key])

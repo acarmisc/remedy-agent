@@ -2,7 +2,7 @@
 # namespace is trusted; the token is the only authentication.
 image:
   repository: change-registry.example.com/remedy-agent
-  target: python
+  target: runtime
 secrets:
   existingSecret: remedy-agent-secrets
   keys: [API_TOKEN, SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_TOKEN, LLM_API_KEY]

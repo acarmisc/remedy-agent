@@ -7,8 +7,8 @@ image:
   # Prefer a digest in production. Otherwise the tag is <appVersion>-<target>.
   digest: ""
   tag: ""
-  # python: uv for Python target repositories. rust: rustup, clippy and rustfmt.
-  target: python
+  # The published target. agentcore starts as root and is only for AgentCore.
+  target: runtime
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 

@@ -1,0 +1,7 @@
+{
+  "root": true,
+  "vcs": { "enabled": false },
+  "formatter": { "enabled": false },
+  "assist": { "enabled": false },
+  "linter": { "rules": { "preset": "none" } }
+}

@@ -7,6 +7,7 @@ REMEDY_LLM_API_KEY=... uv run python -m evals.run --base-url URL --model ID \
 from __future__ import annotations
 
 import argparse
+import re
 import subprocess
 import sys
 import tempfile
@@ -30,13 +31,13 @@ def attempt(case: Case, model: ModelConfig, budget: BudgetConfig) -> tuple[bool,
     with tempfile.TemporaryDirectory() as folder:
         root, home = Path(folder, "tree"), Path(folder, "home")
         root.mkdir()
-        (root / "target.py").write_text(case.source)
+        (root / case.file).write_text(case.source)
         issue = Issue(
             key=case.name,
-            rule=case.sonar_rule,
+            rule=case.rule,
             severity=Severity.MEDIUM,
             message=case.message,
-            path="target.py",
+            path=case.file,
             line=case.line,
         )
         group = IssueGroup(id="0" * 12, issues=(issue,), fingerprints=(case.name,))
@@ -47,11 +48,11 @@ def attempt(case: Case, model: ModelConfig, budget: BudgetConfig) -> tuple[bool,
             budget,
             LocalRunner(root, home),
             {},
-            lambda path: None if path == "target.py" else "out of scope",
+            lambda path: None if path == case.file else "out of scope",
             {"remedy.eval": case.name},
         )
         result = fixer.fix(_request(group, root))
-        return _passes(case, root), result.usage
+        return passes(case, root), result.usage
 
 
 def _request(group: IssueGroup, root: Path) -> FixRequest:
@@ -70,13 +71,29 @@ def _request(group: IssueGroup, root: Path) -> FixRequest:
     return cast(FixRequest, request)
 
 
-def _passes(case: Case, root: Path) -> bool:
-    ruff = [sys.executable, "-m", "ruff", "check", "--isolated", "--no-cache"]
-    lint = subprocess.run([*ruff, "--select", case.ruff_rule, "target.py"], cwd=root)
-    behaviour = subprocess.run(
-        [sys.executable, "-B", "-c", f"import target\n{case.expect}"], cwd=root
-    )
-    return lint.returncode == 0 and behaviour.returncode == 0
+def passes(case: Case, root: Path) -> bool:
+    """The behaviour holds and the finding is gone, or was rightly left alone."""
+    text = (root / case.file).read_text()
+    unresolved = re.search(case.gone, text) is not None
+    if unresolved and not (case.decline and text == case.source):
+        return False
+    if case.file.endswith(".ts"):
+        if re.search(r"\bany\b|@ts-|as unknown as", text):
+            return False
+        check = root / "check.ts"
+        check.write_text(
+            "import assert from 'node:assert/strict';\n"
+            f"import * as target from './{case.file}';\n{case.expect}\n"
+        )
+        (root / "package.json").write_text('{"type": "module"}')
+        command = ["node", "--no-warnings", str(check)]
+    else:
+        command = [sys.executable, "-B", "-c", f"import target\n{case.expect}"]
+    try:
+        done = subprocess.run(command, cwd=root, capture_output=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        return False
+    return done.returncode == 0
 
 
 def main() -> None:

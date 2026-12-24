@@ -23,7 +23,7 @@ SCHEMA = ROOT / "schemas" / "mission.schema.json"
 
 def test_all_examples_load_through_the_loader() -> None:
     names = load_missions(MISSIONS)
-    assert set(names) == {"python-service", "rust-service"}
+    assert set(names) == {"python-service", "web-app"}
     for path in names.values():
         loaded = load_mission(path, defaults=DEFAULTS)
         assert loaded.mission.mode.value == "report"
@@ -49,15 +49,12 @@ def test_python_example_maps_sonar_rules_to_ruff() -> None:
     assert all("{paths}" in command for command in by_rule.values())
 
 
-def test_rust_example_reads_clippy_report_instead_of_running_clippy() -> None:
-    loaded = load_mission(MISSIONS / "rust-service.yaml", defaults=DEFAULTS)
-    mission = loaded.mission
-    assert (
-        mission.verify.scanner_properties["sonar.rust.clippyReport.reportPaths"]
-        == "target/clippy.json"
-    )
-    assert any("cargo clippy" in command for command in mission.verify.reports)
-    assert mission.fix.commands == ()
+def test_web_example_never_uses_the_repository_biome_settings() -> None:
+    loaded = load_mission(MISSIONS / "web-app.yaml", defaults=DEFAULTS)
+    commands = [c.command for c in loaded.mission.fix.commands]
+    assert commands
+    assert all("--config-path=/opt/remedy/biome" in c for c in commands)
+    assert any("tsc --noEmit" in c for c in loaded.mission.verify.build)
 
 
 def test_examples_explain_without_errors() -> None:

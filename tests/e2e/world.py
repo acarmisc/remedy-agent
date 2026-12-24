@@ -40,6 +40,15 @@ for item in json.loads(out):
     text = open(item["filename"]).read().splitlines()[row - 1].strip()
     issues.append({{"rule": rules[item["code"]], "path": path, "line": row,
                     "hash": str(abs(hash(text)) % 10**8), "message": item["message"]}})
+for folder, _, names in os.walk(base):
+    for name in names:
+        if not name.endswith(".ts"):
+            continue
+        full = os.path.join(folder, name)
+        for row, text in enumerate(open(full), 1):
+            if "map(parseInt)" in text:
+                issues.append({{"rule": "typescript:S7727", "line": row, "hash": "x",
+                    "path": os.path.relpath(full, base), "message": "Fix this."}})
 body = json.dumps({{"project": props["sonar.projectKey"], "issues": issues}}).encode()
 request = urllib.request.Request(props["sonar.host.url"] + "/_scan", data=body,
     headers={{"Authorization": "Bearer " + os.environ["SONAR_TOKEN"]}})
@@ -257,17 +266,29 @@ class World:
 
     def _store(self, key: str, issues: list[dict[str, Json]]) -> None:
         self.projects[key] = [
-            {
-                "key": f"{key}-{n}-{i['hash']}",
-                "rule": i["rule"],
-                "component": f"{key}:{i['path']}",
-                "hash": i["hash"],
-                "textRange": {"startLine": i["line"], "endLine": i["line"]},
-                "message": i["message"],
-                "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}],
-            }
+            self.issue(i["rule"], i["path"], i["line"], i["hash"], i["message"], key, n)
             for n, i in enumerate(issues)
         ]
+
+    @staticmethod
+    def issue(
+        rule: str,
+        path: str,
+        line: int,
+        line_hash: str,
+        message: str = "Fix this.",
+        project: str = "demo",
+        number: int = 0,
+    ) -> dict[str, Json]:
+        return {
+            "key": f"{project}-{number}-{line_hash}",
+            "rule": rule,
+            "component": f"{project}:{path}",
+            "hash": line_hash,
+            "textRange": {"startLine": line, "endLine": line},
+            "message": message,
+            "impacts": [{"softwareQuality": "MAINTAINABILITY", "severity": "HIGH"}],
+        }
 
     def analyse_main(self) -> None:
         """What the customer's CI would have done before the agent runs."""

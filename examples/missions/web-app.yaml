@@ -1,0 +1,40 @@
+# TypeScript or JavaScript project, for example React on Vite. For a mixed repository,
+# allow python rules too: the image has both runtimes.
+mission: web-app
+mode: report            # report | propose
+
+sonar:
+  project: acme_web-app
+
+repo:
+  slug: acme/web-app
+
+select:
+  rules:
+    # Same rule numbers for both languages. Start narrow, then add families.
+    allow:
+      - typescript:S1128    # unused import
+      - typescript:S6479    # array index as React key
+      - typescript:S6582    # optional chaining
+      - typescript:S7772    # node: imports
+      - typescript:S9383    # unhandled promise
+  paths:
+    allow: ["src/**"]
+    deny: ["**/generated/**", "**/*.d.ts"]
+
+fix:
+  commands:
+    # --config-path points at settings in the image. Without it Biome would obey the
+    # repository's own biome.json, which is untrusted.
+    - name: biome-unused-imports
+      rules: ["typescript:S1128"]
+      command: "biome lint --config-path=/opt/remedy/biome --write --unsafe --only=correctness/noUnusedImports {paths}"
+    - name: biome-node-protocol
+      rules: ["typescript:S7772"]
+      command: "biome lint --config-path=/opt/remedy/biome --write --unsafe --only=style/useNodejsImportProtocol {paths}"
+
+verify:
+  setup: ["npm ci --no-audit --no-fund"]
+  # The type checker is the best test there is for these fixes. Do not leave it out.
+  build: ["npx --no-install tsc --noEmit"]
+  test: ["npm test"]

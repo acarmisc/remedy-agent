@@ -85,7 +85,7 @@ def test_release_gate_runs_before_images_and_publish() -> None:
 def test_release_builds_both_targets_for_both_architectures() -> None:
     text = read_text(WORKFLOWS / "release.yml")
     assert "linux/amd64,linux/arm64" in text
-    assert "[python, rust, agentcore]" in text
+    assert "[runtime, agentcore]" in text
 
 
 def test_mirror_uses_oidc_and_no_stored_keys() -> None:
@@ -106,8 +106,11 @@ def test_image_build_passes_every_pin(name: str) -> None:
         "UV_IMAGE",
         "JAVA_IMAGE",
         "SCANNER_IMAGE",
-        "RUST_IMAGE",
+        "NODE_IMAGE",
         "RUFF_VERSION",
+        "BIOME_VERSION",
+        "PNPM_VERSION",
+        "YARN_VERSION",
     ):
         assert f"{key}=${{{{ env.{key} }}}}" in text, f"{name} does not pass {key}"
 

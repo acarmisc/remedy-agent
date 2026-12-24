@@ -179,6 +179,15 @@
           "title": "Max Changed Lines",
           "type": "integer"
         },
+        "playbooks": {
+          "default": [],
+          "description": "Directories with your own python.md or javascript.md, added to the built-in expert notes",
+          "items": {
+            "type": "string"
+          },
+          "title": "Playbooks",
+          "type": "array"
+        },
         "protected_paths": {
           "default": [],
           "description": "Added to the built-in list, which cannot be removed",
@@ -186,15 +195,6 @@
             "type": "string"
           },
           "title": "Protected Paths",
-          "type": "array"
-        },
-        "skills": {
-          "default": [],
-          "description": "Extra skill directories inside the image or a mount",
-          "items": {
-            "type": "string"
-          },
-          "title": "Skills",
           "type": "array"
         }
       },
@@ -633,7 +633,7 @@
         },
         "reports": {
           "default": [],
-          "description": "Commands that write analyzer reports, for example Clippy",
+          "description": "Commands that write analyzer reports, for example coverage",
           "items": {
             "type": "string"
           },
@@ -741,8 +741,8 @@
         "max_attempts": 3,
         "max_changed_files": 8,
         "max_changed_lines": 200,
-        "protected_paths": [],
-        "skills": []
+        "playbooks": [],
+        "protected_paths": []
       }
     },
     "group": {

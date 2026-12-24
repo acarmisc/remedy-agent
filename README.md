@@ -68,7 +68,19 @@ remedy config explain --mission NAME --missions-dir DIR   # each value and where
 The agent can also read issues through Sonar's own MCP server with `sonar.source: mcp`. Verification
 uses the Web API in both cases.
 
-Images: `ghcr.io/acarmisc/remedy-agent:<version>-python`, `-rust` and `-agentcore`.
+Images: `ghcr.io/acarmisc/remedy-agent:<version>-runtime` holds Python and Node.js, for repositories in
+either language or both. `<version>-agentcore` is the same for AgentCore.
+
+## What it knows about a rule
+
+For each issue group the model gets notes on exactly those rules: the correct fix, the obvious fix that
+breaks something, and when to decline. They cover over 200 Python rules and over 250 JavaScript and
+TypeScript rules in [playbook](src/remedy/fixers/playbook/). It also gets the versions your project
+declares, so it does not write syntax that your Python, Node.js or TypeScript lacks. Add your own notes
+with `fix.playbooks`.
+
+The policy refuses fixes that only silence the rule: suppression comments, `as any`, double casts,
+skipped tests, and changes to linter, compiler or test settings.
 
 ## Observe
 
@@ -78,7 +90,7 @@ configuration are included. See [observability](docs/observability.md).
 
 ## Limits
 
-- Python and Rust are the languages the images and skills cover.
+- Python, JavaScript and TypeScript (with React, Vue and Angular) are the languages it knows.
 - No Docker inside build or test commands.
 - Hostile code in the repository can falsify the output of its own tests. Review the pull requests.
 - **Licence:** SonarSource restricts the use of some analyzer output with AI tools. Read

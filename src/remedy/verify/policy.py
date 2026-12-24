@@ -7,9 +7,8 @@ not block a fix. Where the diff cannot be attributed to a file, the content rule
 apply to the whole diff.
 
 Known limits: `group_paths` is stored for callers and reported, but changes outside it
-are not denied, because a correct fix may touch a helper file. Rust inline tests are
-detected from the base revision only (best effort). Binary files are detected from the
-diff text.
+are not denied, because a correct fix may touch a helper file. Binary files are
+detected from the diff text.
 """
 
 from __future__ import annotations
@@ -41,7 +40,6 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/.remedy.yaml",
     "**/uv.lock",
     "**/poetry.lock",
-    "**/Cargo.lock",
     "**/package-lock.json",
     "**/yarn.lock",
     "**/pnpm-lock.yaml",
@@ -53,10 +51,6 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/pyproject.toml",
     "**/setup.py",
     "**/setup.cfg",
-    "**/Cargo.toml",
-    "**/build.rs",
-    "**/.cargo/**",
-    "**/rust-toolchain*",
     "**/requirements*.txt",
     "**/tox.ini",
     "**/noxfile.py",
@@ -66,6 +60,45 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/settings.gradle*",
     "**/*.csproj",
     "**/package.json",
+    "**/npm-shrinkwrap.json",
+    "**/bun.lock*",
+    "**/deno.json*",
+    "**/deno.lock",
+    "**/.npmrc",
+    "**/.yarnrc*",
+    "**/pnpm-workspace.yaml",
+    # Compiler, linter and test settings decide what counts as a problem.
+    "**/tsconfig*.json",
+    "**/jsconfig*.json",
+    "**/eslint.config.*",
+    "**/vite.config.*",
+    "**/vitest.config.*",
+    "**/jest.config.*",
+    "**/webpack.config.*",
+    "**/rollup.config.*",
+    "**/babel.config.*",
+    "**/next.config.*",
+    "**/playwright.config.*",
+    "**/cypress.config.*",
+    "**/karma.config.*",
+    "**/postcss.config.*",
+    "**/tsup.config.*",
+    "**/esbuild.config.*",
+    "**/prettier.config.*",
+    "**/commitlint.config.*",
+    "**/.eslintrc*",
+    "**/.eslintignore",
+    "**/biome.json*",
+    "**/.babelrc*",
+    "**/ruff.toml",
+    "**/.ruff.toml",
+    "**/mypy.ini",
+    "**/.mypy.ini",
+    "**/pytest.ini",
+    "**/.flake8",
+    "**/.pylintrc",
+    "**/.coveragerc",
+    "**/.pre-commit-config.yaml",
     "**/Dockerfile*",
     "**/CODEOWNERS",
     # Instructions for other coding agents.
@@ -85,6 +118,11 @@ TEST_PATTERNS: tuple[str, ...] = (
     "**/conftest.py",
     "**/*.test.*",
     "**/*.spec.*",
+    "**/*.cy.*",
+    "**/cypress/**",
+    "**/e2e/**",
+    "**/__mocks__/**",
+    "**/*.snap",
     "**/*test.java",
     "**/*tests.java",
 )
@@ -94,18 +132,32 @@ SUPPRESSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("noqa", re.compile(r"\bnoqa\b", re.I)),
     ("type: ignore", re.compile(r"type:\s*ignore", re.I)),
     ("pylint: disable", re.compile(r"pylint:\s*disable", re.I)),
-    (
-        "rust allow/expect",
-        re.compile(r"#!?\[\s*(cfg_attr\s*\(.*\b)?(allow|expect)\s*\("),
-    ),
     ("pyright: ignore", re.compile(r"pyright:\s*ignore", re.I)),
     ("@SuppressWarnings", re.compile(r"@suppresswarnings", re.I)),
     ("eslint-disable", re.compile(r"eslint-disable", re.I)),
     ("ts-ignore", re.compile(r"ts-ignore", re.I)),
     ("ts-expect-error", re.compile(r"ts-expect-error", re.I)),
+    ("ts-nocheck", re.compile(r"ts-nocheck", re.I)),
+    ("biome-ignore", re.compile(r"biome-ignore", re.I)),
+    ("oxlint-disable", re.compile(r"oxlint-disable", re.I)),
+    ("coverage ignore", re.compile(r"\b(istanbul|c8|v8)\s+ignore\b", re.I)),
+    ("no_type_check", re.compile(r"\bno_type_check\b")),
     ("nolint", re.compile(r"\bnolint\b", re.I)),
     ("pragma: no cover", re.compile(r"pragma:\s*no\s*cover", re.I)),
 )
+
+# Silences the compiler instead of fixing the type. `any` in prose does not match.
+TYPE_ESCAPES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "any",
+        re.compile(
+            r"\bas\s+any\b(?!\s+[a-z])|<any>|,\s*any\s*>"
+            r"|[:|&<]\s*any\s*[;,)=\]>|&{\[]"
+        ),
+    ),
+    ("double cast", re.compile(r"\bas\s+unknown\s+as\b")),
+)
+_TYPESCRIPT = (".ts", ".tsx", ".mts", ".cts")
 
 SKIP_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -116,11 +168,10 @@ SKIP_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "JS skipped test",
         re.compile(
-            r"\b(it|test|describe|xit|xtest|xdescribe)\.skip\(|\bxit\(|\bxdescribe\(|\bxtest\("
+            r"\b(it|test|describe|context|suite)\.(skip|only|todo|fixme)\b|\bxit\(|\bxdescribe\(|\bxtest\("
         ),
     ),
     ("JUnit @Disabled/@Ignore", re.compile(r"@Disabled\b|@Ignore\b")),
-    ("rust #[ignore]", re.compile(r"#\[ignore\b")),
     ("Go t.Skip", re.compile(r"\bt\.Skipf?\(")),
 )
 
@@ -138,7 +189,6 @@ INVISIBLE = re.compile(
 _HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 _MODE = re.compile(r"^(old mode|new mode|new file mode|deleted file mode) (\d+)$")
 _SYMLINK_OR_SUBMODULE = (0o120000, 0o160000)
-_RUST_TEST_MARK = "#[cfg(test)]"
 
 
 @dataclass
@@ -326,10 +376,10 @@ class DiffPolicy:
             problems.append(f"{where}: link or submodule mode")
         if file.exec_change:
             problems.append(f"{where}: executable mode change")
-        rust_tests = file.path.endswith(".rs") and not self._config.allow_test_changes
-        if rust_tests and self._touches_rust_tests(file, workspace):
-            problems.append(f"{where}: change inside a {_RUST_TEST_MARK} block")
-        for label, pattern in SUPPRESSIONS:
+        silencers = SUPPRESSIONS
+        if file.path.endswith(_TYPESCRIPT):
+            silencers += TYPE_ESCAPES
+        for label, pattern in silencers:
             # Editing a line that already carried a suppression is not adding one.
             hits = [number for number, text in file.added if pattern.search(text)]
             if len(hits) > sum(bool(pattern.search(text)) for text in file.removed):
@@ -347,16 +397,3 @@ class DiffPolicy:
                     f"{location}: invisible or bidirectional control character"
                 )
         return problems
-
-    def _touches_rust_tests(self, file: FileDiff, workspace: Workspace) -> bool:
-        base = workspace.read_base(file.path)
-        if base is None:
-            marks = [n for n, text in file.added if _RUST_TEST_MARK in text]
-            return bool(marks)
-        lines = base.decode("utf-8", errors="replace").split("\n")
-        first = next(
-            (i + 1 for i, text in enumerate(lines) if _RUST_TEST_MARK in text), None
-        )
-        if first is None:
-            return False
-        return any(start + max(length, 1) - 1 >= first for start, length in file.hunks)

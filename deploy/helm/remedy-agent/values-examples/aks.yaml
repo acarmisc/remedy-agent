@@ -3,7 +3,7 @@
 image:
   repository: change-registry.example.com/remedy-agent   # your registry or mirror
   digest: sha256:0000000000000000000000000000000000000000000000000000000000000000  # CHANGE: digest from the release
-  target: python
+  target: runtime
 
 serviceAccount:
   create: true

@@ -27,20 +27,17 @@ def _stages() -> list[str]:
 
 def test_stages_and_default_target() -> None:
     stages = _stages()
-    assert {"base", "python", "rust", "agentcore", "scanner", "rusttoolchain"} <= set(
-        stages
-    )
-    # Without --target Docker builds the last stage: the non-root python target.
+    assert {"base", "runtime", "agentcore", "scanner", "node"} <= set(stages)
+    # Without --target Docker builds the last stage: the non-root runtime.
     assert stages[-1] == "default", stages
-    assert "FROM python AS default" in _text()
+    assert "FROM runtime AS default" in _text()
 
 
 def test_only_agentcore_runs_as_root() -> None:
     text = _text()
     assert len(re.findall(r"^USER 0:0$", text, re.MULTILINE)) == 1
     assert "USER 0:0" in _stage("agentcore")
-    for stage in ("rust", "python"):
-        assert "USER 10001:10001" in _stage(stage), stage
+    assert "USER 10001:10001" in _stage("runtime")
 
 
 def test_no_docker_healthcheck() -> None:
@@ -58,20 +55,6 @@ def test_agent_venv_is_not_on_path_and_remedy_is_linked() -> None:
     assert "ln -s /app/.venv/bin/remedy /usr/local/bin/remedy" in text
 
 
-def test_rust_has_no_cargo_home_and_keeps_cargo_bin_on_path() -> None:
-    rust = _stage("rust")
-    assert "CARGO_HOME=" not in _text()
-    assert "RUSTUP_HOME=/opt/rustup" in rust
-    assert "PATH=/opt/cargo/bin" in rust
-
-
-def test_rust_toolchain_comes_from_the_official_image_not_a_download() -> None:
-    text = _text()
-    assert "FROM ${RUST_IMAGE} AS rusttoolchain" in text
-    assert "rustup component add clippy rustfmt" in text
-    assert "rustup-init" not in text
-
-
 def test_scanner_is_generic_and_checked_for_java_and_native_code() -> None:
     scanner = _stage("scanner")
     assert "--platform=linux/amd64" in scanner
@@ -79,16 +62,14 @@ def test_scanner_is_generic_and_checked_for_java_and_native_code() -> None:
     assert "^.ELF" in scanner
 
 
-def test_ruff_is_installed_outside_the_agent_venv_in_the_python_target_only() -> None:
-    assert "uv tool install" in _stage("python")
-    assert "ruff==${RUFF_VERSION}" in _stage("python")
-    assert "uv tool install" not in _stage("rust")
-
-
-def test_skills_ship_in_the_wheel_not_as_a_copied_directory() -> None:
-    text = _text()
-    assert "skills/" not in text
-    assert "REMEDY_SKILLS_DIR" not in text
+def test_runtime_has_both_languages_and_every_pin_is_in_scope() -> None:
+    runtime = _stage("runtime")
+    for tool in ("/uv", "bin/node", "ruff==${RUFF_VERSION}", "biome@${BIOME_VERSION}"):
+        assert tool in runtime, tool
+    # A global ARG is empty inside a stage that does not declare it again.
+    for pin in set(re.findall(r"\$\{([A-Z]+_VERSION)\}", runtime)):
+        assert f"ARG {pin}\n" in runtime, pin
+    assert "deploy/biome.json /opt/remedy/biome/biome.json" in runtime
 
 
 def test_private_state_directory_is_owned_and_closed() -> None:

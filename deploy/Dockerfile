@@ -1,9 +1,8 @@
 # syntax=docker/dockerfile:1
 #
-# remedy-agent image. Two final targets share one base:
-#   python     uv and ruff for Python target repositories (default)
-#   rust       rustup toolchain with clippy and rustfmt for Rust target repositories
-#   agentcore  python with USER 0, only for isolation "uid" on AgentCore (see README)
+# remedy-agent image. Two final targets:
+#   runtime    Python, Node.js, uv, npm, pnpm, yarn, ruff and Biome (default)
+#   agentcore  the same with USER 0, only for isolation "uid" on AgentCore (see README)
 #
 # Versions come from deploy/versions.env. Build with `just image <target>` or CI, which pass
 # every line of that file as a build argument.
@@ -12,8 +11,11 @@ ARG PYTHON_IMAGE
 ARG UV_IMAGE
 ARG JAVA_IMAGE
 ARG SCANNER_IMAGE
-ARG RUST_IMAGE
+ARG NODE_IMAGE
 ARG RUFF_VERSION
+ARG BIOME_VERSION
+ARG PNPM_VERSION
+ARG YARN_VERSION
 ARG VERSION=0.0.0-dev
 ARG REVISION=unknown
 ARG CREATED=unknown
@@ -35,11 +37,8 @@ RUN set -eux; \
       echo "scanner contains native binaries: it must be the generic Java distribution" >&2; exit 1; \
     fi
 
-# Rust toolchain from the official image, which verifies its own downloads. Installed at
-# the same paths as upstream, so rustup's shims and the toolchain tree stay consistent.
-FROM ${RUST_IMAGE} AS rusttoolchain
-RUN rustup component add clippy rustfmt \
-    && rustc --version && cargo --version && cargo clippy --version && cargo fmt --version
+# Node runs the repository's build and tests, Biome, and Sonar's analyzer on arm64.
+FROM ${NODE_IMAGE} AS node
 
 # Locked dependencies first, so source edits do not invalidate this layer. The project is
 # installed non-editable: the agent venv must not point back at /app/src.
@@ -105,34 +104,39 @@ HEALTHCHECK NONE
 ENTRYPOINT ["tini", "--", "remedy"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8080", "--missions-dir", "/etc/remedy/missions"]
 
-FROM base AS rust
-# rustc links through the system C compiler; many crates also need pkg-config.
+# Default image: Python, JavaScript and TypeScript repositories, alone or mixed.
+# A compiler is needed for native modules (node-gyp) and Python source packages.
+FROM base AS runtime
+ARG RUFF_VERSION
+ARG BIOME_VERSION
+ARG PNPM_VERSION
+ARG YARN_VERSION
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends gcc libc6-dev pkg-config \
+    && apt-get install -y --no-install-recommends g++ make \
     && rm -rf /var/lib/apt/lists/*
-COPY --from=rusttoolchain /usr/local/rustup /opt/rustup
-COPY --from=rusttoolchain /usr/local/cargo/bin /opt/cargo/bin
-# No CARGO_HOME here: the sidecar (uid 10002, read-only root) keeps cargo's default under HOME.
-# RUSTUP_HOME is read-only at runtime; the toolchain is already complete.
-ENV RUSTUP_HOME=/opt/rustup \
-    PATH=/opt/cargo/bin:$PATH
-WORKDIR /app
-USER 10001:10001
-
-# ruff is installed outside the agent venv for command fixers.
-FROM base AS python
 COPY --from=uv /uv /uvx /usr/local/bin/
-RUN UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_DOWNLOADS=never \
-    uv tool install "ruff==${RUFF_VERSION}" \
-    && ruff --version \
-    && chmod -R a+rX /opt/uv-tools
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+# ruff and Biome are the trusted mechanical fixers. They get their settings from the
+# image or the command line, never from the repository.
+COPY deploy/biome.json /opt/remedy/biome/biome.json
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && npm install --global --no-audit --no-fund --ignore-scripts \
+         "@biomejs/biome@${BIOME_VERSION}" "pnpm@${PNPM_VERSION}" "yarn@${YARN_VERSION}" \
+    && rm -rf /root/.npm /tmp/* \
+    && UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_DOWNLOADS=never \
+       uv tool install "ruff==${RUFF_VERSION}" \
+    && chmod -R a+rX /opt/uv-tools /opt/remedy \
+    && node --version && npm --version && pnpm --version && yarn --version \
+    && ruff --version && biome --version
 WORKDIR /app
 USER 10001:10001
 
 # Only for isolation "uid" on AgentCore: the process must start as root to drop to
 # sandbox_uid for build and test commands. Kubernetes uses "sidecar" and never needs it.
-FROM python AS agentcore
+FROM runtime AS agentcore
 USER 0:0
 
 # Last on purpose: a build without --target must produce a non-root image.
-FROM python AS default
+FROM runtime AS default

@@ -17,7 +17,6 @@ from strands.types.agent import Limits
 from strands.types.content import Message
 from strands.types.event_loop import StopReason as StrandsStopReason
 from strands.types.exceptions import MaxTokensReachedException
-from strands.vended_plugins.skills import Skill
 
 from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
 from remedy.core.models import FixResult, IssueGroup, StopReason, Usage
@@ -27,10 +26,10 @@ from remedy.fixers.engine import (
     Engine,
     allowed_tool_names,
     build_agent,
-    load_skills,
     make_model,
     secret_values,
 )
+from remedy.fixers.playbook import check_dirs
 from remedy.fixers.prompt import PROMPT_VERSION, render_task, system_prompt
 from remedy.fixers.tools import ToolGuard, ToolState, build_tools
 
@@ -77,7 +76,8 @@ class LlmFixer:
         self._checks = dict(checks)
         self._can_edit = can_edit
         self._trace = dict(trace_attributes)
-        self._skills: list[Skill] = load_skills(fix.skills)
+        check_dirs(fix.playbooks)
+        self._playbooks = fix.playbooks
         self._system = system_prompt()
         self._tags = (f"mission:{mission_name}", "agent:remedy")
         self._factory: ModelFactory = model_factory or (
@@ -118,15 +118,12 @@ class LlmFixer:
             stop=stop_event,
             check_timeout=max(1.0, min(_CHECK_CAP_SECONDS, request.deadline - now)),
         )
-        guard = ToolGuard(
-            allowed_tool_names(self._engine(), bool(self._skills)), stop_event
-        )
+        guard = ToolGuard(allowed_tool_names(self._engine()), stop_event)
         model = self._factory(record.model_id, self._tags)
         agent = build_agent(
             engine=self._engine(),
             model=model,
             tools=build_tools(state),
-            skills=self._skills,
             hooks=[guard],
             system_prompt=self._system,
             trace_attributes=self._trace,
@@ -140,6 +137,7 @@ class LlmFixer:
             previous_diff=request.previous_diff,
             checks=list(self._checks),
             root=root,
+            playbooks=self._playbooks,
         )
         limits: Limits = {
             "turns": self._budget.turns_per_attempt,

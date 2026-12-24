@@ -99,7 +99,6 @@ def _check(ws: FakeWorkspace, **cfg: object) -> tuple[CheckStatus, str]:
         ".remedy.yaml",
         ".git/config",
         "uv.lock",
-        "backend/Cargo.lock",
         "web/package-lock.json",
         "web/yarn.lock",
         "web/pnpm-lock.yaml",
@@ -108,8 +107,6 @@ def _check(ws: FakeWorkspace, **cfg: object) -> tuple[CheckStatus, str]:
         "PYPROJECT.TOML",
         "setup.py",
         "setup.cfg",
-        "crate/Cargo.toml",
-        "crate/build.rs",
         "web/package.json",
         "Dockerfile",
         "docker/Dockerfile.prod",
@@ -303,28 +300,6 @@ def test_allowed_test_changes_still_deny_skip_markers() -> None:
     assert "test skip" in detail
 
 
-def test_rust_inline_tests_denied_unless_allowed() -> None:
-    base = b"fn f() {}\n\n#[cfg(test)]\nmod tests {\n    fn t() {}\n}\n"
-    body = "@@ -5,1 +5,2 @@\n     fn t() {}\n+    fn u() {}\n"
-    text = _diff("src/lib.rs", body)
-    ws = FakeWorkspace([FakeChange("src/lib.rs")], text, base={"src/lib.rs": base})
-    status, detail = _check(ws)
-    assert status is CheckStatus.FAILED
-    assert "cfg(test)" in detail
-    assert _check(ws, allow_test_changes=True)[0] is CheckStatus.PASSED
-
-
-def test_rust_change_outside_inline_tests_is_allowed() -> None:
-    base = b"fn f() {}\nfn g() {}\n#[cfg(test)]\nmod tests {}\n"
-    body = "@@ -1,1 +1,2 @@\n fn f() {}\n+fn h() {}\n"
-    ws = FakeWorkspace(
-        [FakeChange("src/lib.rs")],
-        _diff("src/lib.rs", body),
-        base={"src/lib.rs": base},
-    )
-    assert _check(ws)[0] is CheckStatus.PASSED
-
-
 # Added-line content rules -------------------------------------------------------
 
 SUPPRESSIONS = [
@@ -332,9 +307,6 @@ SUPPRESSIONS = [
     "import os  # noqa: F401",
     "x = foo()  # type: ignore[attr]",
     "# pylint: disable=unused-variable",
-    "#[allow(dead_code)]",
-    "#![allow(clippy::all)]",
-    "#[expect(unused)]",
     '@SuppressWarnings("unchecked")',
     "// eslint-disable-next-line no-console",
     "// @ts-ignore",
@@ -377,7 +349,6 @@ def test_removed_suppression_is_not_flagged() -> None:
         "describe.skip('x', () => {})",
         "@Disabled",
         "@Ignore",
-        '#[ignore = "slow"]',
         't.Skip("x")',
     ],
 )
@@ -442,11 +413,47 @@ def test_editing_an_already_suppressed_line_is_allowed() -> None:
     assert _check(workspace)[0] is CheckStatus.PASSED
 
 
-def test_conditional_rust_allow_is_a_suppression() -> None:
-    line = "#[cfg_attr(not(test), allow(dead_code))]"
-    assert _check(_add("src/a.rs", line))[0] is CheckStatus.FAILED
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const x = y as any;",
+        "function f(a: any) {}",
+        "const m = new Map<string, any>();",
+        "let p: Promise<any>;",
+        "const xs: any[] = [];",
+        "const z = y as unknown as User;",
+    ],
+)
+def test_type_escapes_are_refused_in_typescript_only(line: str) -> None:
+    assert _check(_add("src/a.ts", line))[0] is CheckStatus.FAILED
+    assert _check(_add("src/a.py", line))[0] is CheckStatus.PASSED
 
 
-@pytest.mark.parametrize("path", [".cargo/config.toml", "a/pom.xml", "AGENTS.md"])
+@pytest.mark.parametrize(
+    "line",
+    [
+        "// accepts any value, as any caller may pass one",
+        "const anyone = users.some((u) => u.any);",
+        "import type { Any } from './any';",
+        "const value: unknown = JSON.parse(text);",
+    ],
+)
+def test_the_word_any_is_not_a_type_escape(line: str) -> None:
+    assert _check(_add("src/a.ts", line))[0] is CheckStatus.PASSED
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["tsconfig.build.json", "web/eslint.config.mjs", "package.json", "biome.jsonc"],
+)
+def test_js_tool_settings_are_protected(path: str) -> None:
+    assert _check(_add(path, "x"))[0] is CheckStatus.FAILED
+
+
+def test_an_angular_source_named_config_is_not_protected() -> None:
+    assert _check(_add("src/app/app.config.ts", "x"))[0] is CheckStatus.PASSED
+
+
+@pytest.mark.parametrize("path", ["a/pom.xml", "AGENTS.md"])
 def test_files_that_run_code_are_protected(path: str) -> None:
     assert _check(_add(path, "x"))[0] is CheckStatus.FAILED

@@ -14,7 +14,7 @@ on:
         description: "Image target"
         required: true
         type: choice
-        options: [agentcore, python, rust]
+        options: [agentcore, runtime]
 
 permissions: {}
 
@@ -45,7 +45,7 @@ jobs:
           if [[ ! "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
             echo "::error::version must be X.Y.Z, got '$VERSION'"; exit 1
           fi
-          case "$TARGET" in agentcore|python|rust) ;; *) echo "::error::unknown target"; exit 1 ;; esac
+          case "$TARGET" in agentcore|runtime) ;; *) echo "::error::unknown target"; exit 1 ;; esac
           test -n "$AWS_REGION" && test -n "$ECR_REPOSITORY" && test -n "$MIRROR_ROLE_ARN"
 
       - name: Set up Buildx

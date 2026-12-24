@@ -41,7 +41,7 @@ actionlint:
     docker run --rm -v "{{ justfile_directory() }}:/repo" -w /repo {{ actionlint_image }}
 
 # Build one target locally with every pinned version.
-image target="python":
+image target="runtime":
     #!/usr/bin/env bash
     set -euo pipefail
     args=()
@@ -50,7 +50,7 @@ image target="python":
       --build-arg VERSION=dev --build-arg REVISION="{{ tag }}" \
       -t "{{ image }}:{{ tag }}-{{ target }}" .
 
-image-multi target="python":
+image-multi target="runtime":
     #!/usr/bin/env bash
     set -euo pipefail
     args=()

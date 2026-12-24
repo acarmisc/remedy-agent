@@ -350,13 +350,3 @@ def test_sonar_config_import_still_valid() -> None:
 
 def test_remedy_error_is_the_base() -> None:
     assert issubclass(ScanError, RemedyError)
-
-
-def test_the_scanner_cannot_find_cargo(tmp_path: Path) -> None:
-    from remedy.verify.scanner import _path_without_cargo
-
-    with_cargo, plain = tmp_path / "a", tmp_path / "b"
-    with_cargo.mkdir()
-    plain.mkdir()
-    (with_cargo / "cargo").touch()
-    assert _path_without_cargo(f"{with_cargo}:{plain}") == str(plain)

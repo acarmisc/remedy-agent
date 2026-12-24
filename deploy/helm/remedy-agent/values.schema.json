@@ -167,8 +167,7 @@
         "target": {
           "type": "string",
           "enum": [
-            "python",
-            "rust"
+            "runtime"
           ]
         },
         "pullPolicy": {

@@ -13,8 +13,7 @@ Related choices:
 - Git metadata lives outside the checkout, so hooks and configuration in the repository are inert.
 - Commits are created through the GitHub API from the diff that was verified. If the tree changed after
   verification, nothing is committed.
-- The Sonar scanner holds a token, so it must not compile. Clippy runs in the sandbox and Sonar imports
-  the report.
+- The Sonar scanner holds a token, so it never compiles or runs the repository. It parses files only.
 - The sidecar shares the pod's network. Limit egress with the network policy.
-- Sandboxed code can still falsify its own test output and Clippy report. That is why pull requests are
+- Sandboxed code can still falsify its own test output. That is why pull requests are
   drafts and list the evidence.

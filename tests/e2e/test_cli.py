@@ -38,9 +38,9 @@ repo:
   slug: acme/demo
   api_url: https://localhost:{https}/gh
   git_url: https://localhost:{https}
-select: {{rules: {{allow: ["python:S1481"]}}}}
+select: {{rules: {{allow: ["{rule}"]}}}}
 verify:
-  test: ["env > env-seen.log; mv env-seen.log $HOME/; {python} -B tests/check.py"]
+  test: ["env > env-seen.log; mv env-seen.log $HOME/; {test}"]
   isolation: {isolation}
   sidecar_socket: {socket}
 budget: {{usd_per_run: 1}}
@@ -67,6 +67,8 @@ def start(
     isolation: str = "process",
     socket: str = "/unused.sock",
     python: str = sys.executable,
+    rule: str = "python:S1481",
+    test: str = "",
 ) -> subprocess.Popen[str]:
     missions = world.tmp / "missions"
     missions.mkdir(exist_ok=True)
@@ -76,7 +78,8 @@ def start(
         engine=engine,
         isolation=isolation,
         socket=socket,
-        python=python,
+        rule=rule,
+        test=test or f"{python} -B tests/check.py",
     )
     (missions / "demo.yaml").write_text(text)
     env = {
@@ -371,3 +374,44 @@ def test_a_refused_pull_request_fails_the_run(world: World) -> None:
     code, _ = finish(start(world))
     assert code == 1
     assert result(world)["outcomes"][0]["reason"] == "error"
+
+
+def test_a_typescript_issue_is_fixed_with_expert_notes(tmp_path: Path) -> None:
+    """The scripted model stands in for judgement; prompt, policy and checks are real.
+    The first attempt silences the compiler and the policy must send it back."""
+    files = {
+        "package.json": '{"type": "module", "engines": {"node": ">=22"}}\n',
+        "src/ids.ts": (
+            "export const ids = (parts: string[]): number[] => parts.map(parseInt);\n"
+        ),
+        "check.ts": (
+            "import { ids } from './src/ids.ts';\n"
+            "if (typeof ids(['7'])[0] !== 'number') throw new Error('broken');\n"
+        ),
+    }
+    world = World(tmp_path, files, RUFF)
+    world.projects["demo"] = [world.issue("typescript:S7727", "src/ids.ts", 1, "x")]
+    old = "parts.map(parseInt)"
+    prompts: list[str] = []
+
+    def reply(request: dict[str, Any], turn: int) -> dict[str, Any]:
+        prompts.append(json.dumps(request["messages"]))
+        first = "attempt 1" in prompts[-1]
+        new = "(parts as any).map(Number)" if first else "parts.map((p) => +p)"
+        steps = [
+            call("edit_file", path="src/ids.ts", old=old, new=new),
+            {"content": "Passed an explicit callback."},
+        ]
+        return steps[turn]
+
+    world.reply = reply
+    code, output = finish(
+        start(world, rule="typescript:S7727", test="node --no-warnings check.ts")
+    )
+    assert code == 0, output
+    outcome = result(world)["outcomes"][0]
+    assert (outcome["status"], outcome["attempts"]) == ("proposed", 2), outcome
+    assert "expert-notes" in prompts[0] and "S7727" in prompts[0]
+    assert ">=22" in prompts[0]
+    assert "suppression added (any)" in prompts[-1]
+    assert "as any" not in world.show(world.pulls[0]["head"]["ref"], "src/ids.ts")

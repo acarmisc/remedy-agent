@@ -314,8 +314,7 @@ def test_sequential_executor_is_configured_for_both_engines(tmp_path: Path) -> N
             engine=engine,
             model=ScriptedModel([]),
             tools=build_tools(state),
-            skills=[],
-            hooks=[ToolGuard(allowed_tool_names(engine, False), threading.Event())],
+            hooks=[ToolGuard(allowed_tool_names(engine), threading.Event())],
             system_prompt=system_prompt(),
             trace_attributes={},
         )

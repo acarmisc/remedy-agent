@@ -75,6 +75,8 @@ _PATH_KEYS = frozenset(
         "sonar.test.inclusions",
         "sonar.test.exclusions",
         "sonar.cpd.exclusions",
+        "sonar.typescript.tsconfigPath",
+        "sonar.typescript.tsconfigPaths",
         "sonar.java.binaries",
         "sonar.java.libraries",
     }
@@ -341,12 +343,6 @@ def build_properties(
 # --- process ----------------------------------------------------------------
 
 
-def _path_without_cargo(path: str) -> str:
-    """An analyzer that cannot find Cargo cannot compile the repository."""
-    entries = [e for e in path.split(os.pathsep) if not os.path.exists(f"{e}/cargo")]
-    return os.pathsep.join(entries)
-
-
 class SonarScanner:
     """Runs one scan. The token reaches the process only through SONAR_TOKEN."""
 
@@ -406,7 +402,6 @@ class SonarScanner:
 
     def _environment(self, private: Path, token: str) -> dict[str, str]:
         env = {k: os.environ[k] for k in _ENV_PASSTHROUGH if k in os.environ}
-        env["PATH"] = _path_without_cargo(env.get("PATH", os.defpath))
         env.update(
             {
                 "HOME": str(private / "home"),
