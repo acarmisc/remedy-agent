@@ -145,10 +145,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
-          OWNER: ${{ github.repository_owner }}
+          REPO_OWNER: ${{ github.repository_owner }}
         run: |
           set -euo pipefail
-          owner="${OWNER,,}"
+          owner="${REPO_OWNER,,}"
           echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
           helm lint deploy/helm/remedy-agent
           helm package deploy/helm/remedy-agent --destination "$RUNNER_TEMP/chart"
