@@ -16,7 +16,7 @@ metadata:
     ai-agent.io/endpoint: CHANGE-agentcore-invocation-url
     ai-agent.io/health: CHANGE-agentcore-health-url
     ai-agent.io/telemetry-id: remedy-agent
-    ai-agent.io/version: "0.1.0"
+    ai-agent.io/version: "0.0.1"
     ai-agent.io/purpose: Fixes SonarQube issues one group at a time, verifies each fix with a Sonar scan and opens a draft pull request.
     ai-agent.io/capabilities: "code-fix:reasoning,verification:tools,pull-request:tools"
     ai-agent.io/billing-model: per-token

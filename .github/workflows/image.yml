@@ -188,8 +188,10 @@ jobs:
           for tag in $TAGS; do names+=(--tag "${IMAGE}:${tag}-${TARGET}"); done
           docker buildx imagetools create "${names[@]}" "${sources[@]}"
           first="${IMAGE}:${TAGS%% *}-${TARGET}"
+          # Read once: with pipefail, grep -q can fail the writer it stops reading from.
+          listing="$(docker buildx imagetools inspect "$first")"
           for platform in linux/amd64 linux/arm64; do
-            docker buildx imagetools inspect "$first" | grep -q "Platform: *${platform}"
+            grep -q "Platform: *${platform}" <<< "$listing"
           done
           digest="$(docker buildx imagetools inspect "$first" --format '{{ .Manifest.Digest }}')"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"

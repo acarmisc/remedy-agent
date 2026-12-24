@@ -183,4 +183,8 @@ jobs:
           set -euo pipefail
           flags=()
           if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
-          gh release create "$TAG" --verify-tag --title "remedy-agent ${TAG#v}" --generate-notes "${flags[@]}"
+          awk -v heading="## ${TAG#v}" 'index($0, "## ") == 1 { keep = (index($0, heading) == 1); next } keep' \
+            CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          test -s "$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --verify-tag --title "remedy-agent ${TAG#v}" \
+            --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

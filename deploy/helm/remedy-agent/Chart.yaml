@@ -3,8 +3,8 @@ name: remedy-agent
 description: Scheduled SonarQube-fixing agent, one CronJob per mission, with a credential-free workspace sidecar.
 type: application
 # appVersion must equal the release tag (without v). CI checks it against pyproject.toml.
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.0.1
+appVersion: "0.0.1"
 kubeVersion: ">=1.29.0-0"
 keywords: [sonarqube, agent, cronjob, security]
 home: https://github.com/acarmisc/remedy-agent

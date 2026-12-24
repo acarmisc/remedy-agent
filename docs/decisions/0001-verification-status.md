@@ -1,6 +1,6 @@
 # What is verified, and what is not
 
-As of 0.1.0.
+As of 0.0.1.
 
 **Verified by tests that run here.** The real command line against a simulated Sonar API, a simulated
 GitHub API that writes real commits, git over HTTPS and a scripted model. A linter stands in for the

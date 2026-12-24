@@ -1,6 +1,6 @@
 # What was removed, and what looks removable but is not
 
-A review for simplicity attacked every part of 0.1.0 by deleting it and running the tests.
+A review for simplicity attacked every part of 0.0.1 by deleting it and running the tests.
 
 Removed: the third isolation mode, the janitor command and its CronJobs (each run now removes what
 killed runs left behind), the separate MCP deployment (`serve` answers at `/mcp`), activated skills

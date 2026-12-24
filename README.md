@@ -4,7 +4,7 @@ Reads issues from your SonarQube, fixes them, proves each fix with your build, y
 second Sonar analysis, and opens a draft pull request. It runs as a Kubernetes CronJob or on
 Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
 
-> **Status: 0.1.0, not yet run against a real SonarQube, GitHub or model.** The test suite runs the
+> **Status: 0.0.1, not yet run against a real SonarQube, GitHub or model.** The test suite runs the
 > real command against a simulated world. See [what is verified](docs/decisions/0001-verification-status.md)
 > before you rely on it.
 

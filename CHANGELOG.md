@@ -1,7 +1,12 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.0.1 - 2026-12-24
 
-First version: missions, SonarQube through the Web API or MCP, command and model fixers for Python,
-JavaScript and TypeScript, comparative verification, draft pull requests, HTTP and MCP servers, telemetry, Helm chart,
-AgentCore template and signed images.
+First release. It has not run yet against a real SonarQube, GitHub repository or model: start in `report` mode.
+
+- Reads issues from SonarQube, Community Build or commercial, through the Web API or Sonar's MCP server.
+- Fixes Python, JavaScript and TypeScript with command fixers and a model, guided by notes on each rule.
+- Proves each fix with your build, your tests and a second Sonar scan, then opens a draft pull request.
+- Runs on Kubernetes with the Helm chart, or on Bedrock AgentCore. HTTP and MCP servers included.
+- Traces, metrics and logs through OpenTelemetry, with a Grafana dashboard and alerts.
+- Signed images for amd64 and arm64: `0.0.1-runtime` and `0.0.1-agentcore`.
