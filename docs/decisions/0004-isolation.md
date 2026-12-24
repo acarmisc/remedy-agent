@@ -6,7 +6,7 @@ A build runs whatever the repository says. So three modes:
 |---|---|---|
 | `sidecar` | A second container with no secrets, no private state and another uid | Kubernetes. The chart accepts nothing else |
 | `uid` | An unprivileged user in the same container | AgentCore, with the `agentcore` image |
-| `process` | The agent's own user | Local development only |
+| `process` | The agent's own user | Local development only. Never the default |
 
 Related choices:
 

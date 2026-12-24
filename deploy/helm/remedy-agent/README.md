@@ -56,7 +56,7 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 - `backoffLimit: 0`. Exit 2 (config) and exit 1 (run failed) do not retry. Node drains and
   preemption do not spend the attempt (`podFailurePolicy`).
 - `concurrencyPolicy: Forbid`, so two runs of one mission never overlap.
-- The sidecar's socket is group-writable (`umask 0002`), so the agent can connect and nothing outside the pod can.
+- The sidecar's socket is group-writable (0660), so the agent can connect and nothing outside the pod can.
 
 ## Known limits
 

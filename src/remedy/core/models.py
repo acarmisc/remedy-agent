@@ -223,8 +223,8 @@ class RunResult(Frozen):
 
     @property
     def ok(self) -> bool:
-        """The run did its job. A group that could not be fixed is not a failure."""
-        return self.error == "" and self.stop not in {
-            StopReason.ERROR,
-            StopReason.CANCELLED,
-        }
+        """The run did its job. A group that could not be fixed is not a failure, but
+        one that hit an error, such as a refused pull request, is."""
+        broken = {StopReason.ERROR, StopReason.CANCELLED}
+        reasons = {self.stop, *(o.reason for o in self.outcomes)}
+        return self.error == "" and not reasons & broken

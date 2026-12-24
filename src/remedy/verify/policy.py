@@ -47,6 +47,7 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/pnpm-lock.yaml",
     "**/go.sum",
     "**/.gitattributes",
+    "**/.gitignore",
     "**/.gitmodules",
     # Build manifests run code when a build starts: as sensitive as CI files.
     "**/pyproject.toml",

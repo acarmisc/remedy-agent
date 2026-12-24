@@ -85,8 +85,8 @@ def build_run(
     )
     private = state_dir() / "runs" / run_id
     private.mkdir(parents=True, mode=0o700)
-    host = _host(mission, private, run_id)
     try:
+        host = _host(mission, private, run_id)
         with (
             sonar_client(mission.sonar, Secret.SONAR_READ) as read,
             sonar_client(mission.sonar, Secret.SONAR_SCAN) as scan,
@@ -179,7 +179,7 @@ def _tool_factory(
                 mission.budget,
                 runner,
                 _model_checks(mission),
-                policy.can_edit,
+                _editable(policy, workspace),
                 {"remedy.mission": mission.mission, "remedy.run_id": run_id},
             )
         return Tools(
@@ -191,6 +191,16 @@ def _tool_factory(
         )
 
     return make
+
+
+def _editable(policy: DiffPolicy, workspace: Workspace) -> Callable[[str], str | None]:
+    def can_edit(path: str) -> str | None:
+        denial = policy.can_edit(path)
+        if denial is None and workspace.is_ignored(path):
+            return "git ignores this path, so it would be missing from the pull request"
+        return denial
+
+    return can_edit
 
 
 def _deterministic(

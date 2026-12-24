@@ -144,6 +144,7 @@ class _Git:
         config: Sequence[str] = (),
         secrets: Sequence[str] = (),
         bare: bool = False,
+        accept: Sequence[int] = (0,),
     ) -> bytes:
         argv = ["git"]
         for item in (*_GIT_CONFIG, *config):
@@ -166,7 +167,7 @@ class _Git:
             raise VcsError(f"git {args[0]} timed out") from None
         except OSError:
             raise VcsError("git is not available") from None
-        if done.returncode != 0:
+        if done.returncode not in accept:
             detail = done.stderr.decode("utf-8", errors="replace")[:400]
             raise VcsError(f"git {args[0]} failed: {_scrub(detail, secrets).strip()}")
         return done.stdout
@@ -572,6 +573,19 @@ class GitWorkspace:
         if entry is None or entry[0] == GITLINK:
             return None
         return self._git.cat_blobs([entry[1]])[entry[1]]
+
+    def is_ignored(self, path: str) -> bool:
+        """True for an untracked path that git ignores. Checks would see such a file,
+        but it can never be part of the commit."""
+        found = self._git.run(
+            "check-ignore",
+            "-z",
+            "--stdin",
+            input=path.encode("utf-8", errors="surrogateescape") + b"\0",
+            index=self._base_index,
+            accept=(0, 1),
+        )
+        return found != b""
 
     @contextmanager
     def export_base(self) -> Iterator[Path]:

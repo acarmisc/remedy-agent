@@ -79,6 +79,7 @@ class World:
         self.pulls: list[dict[str, Json]] = []
         self.projects: dict[str, list[dict[str, Json]]] = {"demo": []}
         self.deleted: list[str] = []
+        self.refuse_pulls = False
         self.llm_requests: list[dict[str, Json]] = []
         self.reply: Callable[[dict[str, Json], int], dict[str, Json]] = _no_reply
         self.scanner = tmp / "sonar-scanner"
@@ -317,6 +318,8 @@ class World:
                 return 422, {"message": "Reference already exists"}
             git("update-ref", data["ref"], data["sha"], cwd=self.bare)
             return 201, {}
+        if path == f"{repo}/pulls" and self.refuse_pulls:
+            return 422, {"message": "Validation Failed"}
         if path == f"{repo}/pulls":
             number = len(self.pulls) + 1
             pull = {
@@ -356,6 +359,10 @@ class World:
 
     def show(self, branch: str, path: str) -> str:
         return git("show", f"{branch}:{path}", cwd=self.bare)
+
+    def changed_files(self, branch: str) -> list[str]:
+        args = ("diff", "--name-only", "main", branch)
+        return git(*args, cwd=self.bare).split()
 
     # --- model -------------------------------------------------------------
 

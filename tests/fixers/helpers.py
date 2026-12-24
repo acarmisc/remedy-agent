@@ -204,6 +204,9 @@ class FakeWorkspace:
     def changes(self) -> Sequence[Any]:
         return ()
 
+    def is_ignored(self, path: str) -> bool:
+        return False
+
     def read_base(self, path: str) -> bytes | None:
         return None
 

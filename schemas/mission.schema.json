@@ -621,7 +621,8 @@
           "type": "number"
         },
         "isolation": {
-          "default": "process",
+          "default": "sidecar",
+          "description": "Who runs repository commands. `process` lets them read the agent's credentials: local development only",
           "enum": [
             "process",
             "uid",
@@ -810,7 +811,7 @@
       "default": {
         "build": [],
         "command_timeout_seconds": 900.0,
-        "isolation": "process",
+        "isolation": "sidecar",
         "reports": [],
         "sandbox_uid": 10002,
         "scan_timeout_seconds": 1800.0,

@@ -106,6 +106,9 @@ class Tree:
     def changes(self) -> Sequence[Change]:
         return [FakeChange("app/core/m1.py")] if self.content else []
 
+    def is_ignored(self, path: str) -> bool:
+        return False
+
     def read_base(self, path: str) -> bytes | None:
         return None
 

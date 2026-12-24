@@ -453,10 +453,12 @@ class GitHubHost:
         try:
             return as_dict(self._post(f"/repos/{self._repo.slug}/pulls", payload))
         except VcsError as exc:
-            if not (self._delivery.draft and _drafts_unsupported(exc)):
-                raise
-        payload["draft"] = False
-        return as_dict(self._post(f"/repos/{self._repo.slug}/pulls", payload))
+            if self._delivery.draft and _drafts_unsupported(exc):
+                raise VcsError(
+                    "this repository does not support draft pull requests: "
+                    "set delivery.draft to false to open them ready for review"
+                ) from exc
+            raise
 
     def _label(self, number: int) -> None:
         if not self._delivery.labels:
@@ -523,7 +525,9 @@ class GitHubHost:
     def _status_issue(self) -> dict[str, Any] | None:
         identity = self._identity_login()
         if not identity:
-            raise VcsError("cannot identify the bot; the status issue is not used")
+            raise VcsError(
+                "delivery.status_issue needs a token whose login can be read"
+            )
         params = {"state": "all", "creator": identity, "per_page": 100}
         matches: list[dict[str, Any]] = []
         for raw in self._api.pages(

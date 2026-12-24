@@ -214,7 +214,7 @@ def test_failed_pull_request_deletes_the_branch_we_created(
     assert fake.pulls == []
 
 
-def test_draft_falls_back_only_when_the_plan_refuses_drafts(
+def test_refused_drafts_never_become_ready_pull_requests(
     tmp_path: Path, workspace_and_url: tuple[str, str]
 ) -> None:
     url, sha = workspace_and_url
@@ -232,17 +232,17 @@ def test_draft_falls_back_only_when_the_plan_refuses_drafts(
     host = _host(fake, tmp_path)
     with open_clone(tmp_path, url, sha) as ws:
         (ws.root / "a.txt").write_bytes(b"x\n")
-        pr = host.propose(
-            ws,
-            group=_group(),
-            branch=BRANCH,
-            title="t",
-            body="b",
-            commit_message="m",
-            approved_diff=ws.diff(),
-        )
-    assert pr.state is PullRequestState.OPEN
-    assert fake.pulls[0]["draft"] is False
+        with pytest.raises(VcsError, match=r"delivery\.draft"):
+            host.propose(
+                ws,
+                group=_group(),
+                branch=BRANCH,
+                title="t",
+                body="b",
+                commit_message="m",
+                approved_diff=ws.diff(),
+            )
+    assert fake.pulls == []
 
 
 def test_other_422_is_not_a_draft_fallback(

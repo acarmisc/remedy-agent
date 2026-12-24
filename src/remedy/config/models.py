@@ -136,7 +136,11 @@ class VerifyConfig(Section):
         default=900, gt=0, le=7200, description="For all commands of one stage"
     )
     scan_timeout_seconds: float = Field(default=1800, gt=0)
-    isolation: Literal["process", "uid", "sidecar"] = "process"
+    isolation: Literal["process", "uid", "sidecar"] = Field(
+        default="sidecar",
+        description="Who runs repository commands. `process` lets them read the "
+        "agent's credentials: local development only",
+    )
     sandbox_uid: int = Field(default=10002, ge=1000)
     sidecar_socket: str = "/run/remedy/workspace.sock"
 

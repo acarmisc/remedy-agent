@@ -86,6 +86,10 @@ class Workspace(Protocol):
 
     def read_base(self, path: str) -> bytes | None: ...
 
+    def is_ignored(self, path: str) -> bool:
+        """Untracked and ignored by git: visible to checks, absent from the commit."""
+        ...
+
 
 class Change(Protocol):
     @property

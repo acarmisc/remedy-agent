@@ -33,7 +33,7 @@ verify:
   sonar: auto
   command_timeout_seconds: 900
   scan_timeout_seconds: 1800
-  isolation: process
+  isolation: sidecar     # uid on AgentCore; process only for local development
 
 budget:
   tokens_per_group: 400000
