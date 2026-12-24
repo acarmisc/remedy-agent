@@ -13,7 +13,7 @@ import pytest
 
 from remedy.core.ports import RemedyError
 from remedy.sandbox import local
-from remedy.sandbox.local import LocalRunner, prepare
+from remedy.sandbox.local import LocalRunner
 
 linux_root = pytest.mark.skipif(
     not (sys.platform.startswith("linux") and os.geteuid() == 0),
@@ -156,68 +156,6 @@ def test_output_flood_is_bounded_and_keeps_head_and_tail(
     assert "HEAD-MARKER" in result.output
     assert "TAIL-MARKER" in result.output
     assert "bytes dropped" in result.output
-
-
-def test_uid_mode_needs_root(
-    dirs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(os, "geteuid", lambda: 1000)
-    with pytest.raises(RemedyError, match="needs root"):
-        _runner(dirs, uid=10002)
-
-
-def test_uid_mode_refuses_uid_zero(dirs: tuple[Path, Path]) -> None:
-    if os.geteuid() != 0:
-        pytest.skip("needs root")
-    with pytest.raises(RemedyError):
-        _runner(dirs, uid=0)
-
-
-@linux_root
-def test_uid_mode_drops_privileges(dirs: tuple[Path, Path], tmp_path: Path) -> None:
-    secret = tmp_path / "root-only"
-    secret.write_text("top secret")
-    secret.chmod(0o600)
-    prepare(dirs[0])
-    runner = _runner(dirs, uid=10002)
-    result = runner.run(
-        f"id -u; cat {secret} >/dev/null 2>&1; echo read-secret=$?; "
-        f"cat /proc/{os.getpid()}/environ >/dev/null 2>&1; echo read-env=$?; "
-        "grep NoNewPrivs /proc/self/status",
-        timeout=20,
-    )
-    lines = result.output.splitlines()
-    assert lines[0] == "10002"
-    assert "read-secret=1" in lines
-    assert "read-env=1" in lines
-    assert "NoNewPrivs:\t1" in lines
-
-
-@linux_root
-def test_uid_mode_workspace_is_writable_and_links_are_not_followed(
-    dirs: tuple[Path, Path], tmp_path: Path
-) -> None:
-    (dirs[0] / "sub").mkdir()
-    (dirs[0] / "sub" / "f.txt").write_text("x")
-    target = tmp_path / "outside-target"
-    target.write_text("keep")
-    (dirs[0] / "link").symlink_to(target)
-    prepare(dirs[0])
-    assert os.stat(dirs[0] / "sub" / "f.txt").st_uid == 10002
-    assert os.lstat(dirs[0] / "link").st_uid == 10002
-    assert os.stat(target).st_uid == 0
-    result = _runner(dirs, uid=10002).run(
-        "echo ok > sub/out.txt && cat sub/out.txt", timeout=10
-    )
-    assert result.output.strip() == "ok"
-
-
-@linux_root
-def test_uid_mode_core_limit_and_no_fork_bomb_limit(dirs: tuple[Path, Path]) -> None:
-    prepare(dirs[0])
-    runner = _runner(dirs, uid=10002)
-    result = runner.run("ulimit -c; ulimit -n", timeout=10)
-    assert result.output.splitlines()[0] == "0"
 
 
 def test_detached_process_with_empty_environment_is_killed(tmp_path: Path) -> None:

@@ -9,25 +9,19 @@ spec:
   podSelector:
     matchLabels:
       {{- include "remedy.selectorLabels" . | nindent 6 }}
-  # Default deny in both directions. Ingress opens only for serve and mcp, and only from the
+  # Default deny in both directions. Ingress opens only for serve, and only from the
   # namespaces listed in networkPolicy.ingressFromNamespaces.
   policyTypes: [Ingress, Egress]
   ingress:
-  {{- if and (or .Values.serve.enabled .Values.mcp.enabled) .Values.networkPolicy.ingressFromNamespaces }}
+  {{- if and .Values.serve.enabled .Values.networkPolicy.ingressFromNamespaces }}
   {{- range .Values.networkPolicy.ingressFromNamespaces }}
     - from:
         - namespaceSelector:
             matchLabels:
               {{- toYaml . | nindent 14 }}
       ports:
-        {{- if $.Values.serve.enabled }}
         - port: {{ $.Values.serve.port }}
           protocol: TCP
-        {{- end }}
-        {{- if $.Values.mcp.enabled }}
-        - port: {{ $.Values.mcp.port }}
-          protocol: TCP
-        {{- end }}
   {{- end }}
   {{- else }}
     []

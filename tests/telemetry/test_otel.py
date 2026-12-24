@@ -75,11 +75,9 @@ def test_exception_records_type_only(parts: _Parts) -> None:
 def test_metric_names_match_derivation(parts: _Parts) -> None:
     telemetry, _, reader = parts
     telemetry.issues("fixed", 2)
-    telemetry.issues("weird-outcome")
     telemetry.pull_request_opened()
     telemetry.pull_request_totals({"open": 1, "merged": 3, "closed": 1})
     telemetry.stopped(StopReason.POLICY.value)
-    telemetry.stopped("not-a-reason")
     telemetry.usage("model-a", Usage(input_tokens=10, output_tokens=4, cost_usd=0.5))
     telemetry.verification("build", 12.0)
     telemetry.run_finished(True, 30.0)
@@ -104,9 +102,9 @@ def test_metric_names_match_derivation(parts: _Parts) -> None:
                         )
                     )
     outcomes = {a["outcome"] for a, _ in values["remedy.issues"]}
-    assert outcomes == {"fixed", "other"}
+    assert outcomes == {"fixed"}
     reasons = {a["reason"] for a, _ in values["remedy.stops"]}
-    assert reasons == {"policy", "other"}
+    assert reasons == {"policy"}
     assert all(a["mission"] == "m1" for name in values for a, _ in values[name])
     assert {prometheus_name(m) for m in METRICS} == {
         "remedy_issues_total",

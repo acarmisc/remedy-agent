@@ -8,11 +8,11 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Protocol
 
 from remedy.config.models import Mission, Mode
 from remedy.core import pr_text
 from remedy.core.budget import RunBudget
+from remedy.core.checks import run_commands
 from remedy.core.models import (
     Attempt,
     CheckResult,
@@ -34,6 +34,7 @@ from remedy.core.ports import (
     CodeHost,
     CommandRunner,
     Fixer,
+    FixRequest,
     IssueSource,
     RemedyError,
     SonarVerifier,
@@ -41,7 +42,7 @@ from remedy.core.ports import (
     VerifierUnavailableError,
     Workspace,
 )
-from remedy.core.select import GlobMatch, group, known_issues, select
+from remedy.core.select import group, known_issues, select
 
 log = logging.getLogger(__name__)
 
@@ -53,33 +54,6 @@ _NOT_THE_ISSUES_FAULT = _ENDS_RUN | {
     StopReason.ALREADY_CLAIMED,
     StopReason.ERROR,
 }
-
-
-class CheckCommands(Protocol):
-    def __call__(
-        self,
-        name: str,
-        commands: Sequence[str],
-        runner: CommandRunner,
-        *,
-        timeout: float,
-        cancel: threading.Event | None = None,
-    ) -> CheckResult: ...
-
-
-@dataclass(frozen=True)
-class Request:
-    """Implements ports.FixRequest."""
-
-    group: IssueGroup
-    rules: Sequence[RuleInfo]
-    workspace: Workspace
-    attempt: int
-    feedback: str
-    previous_diff: str
-    max_tokens: int
-    deadline: float
-    cancel: threading.Event
 
 
 @dataclass(frozen=True)
@@ -100,8 +74,6 @@ class Run:
     source: IssueSource
     host: CodeHost | None
     telemetry: Telemetry
-    matches: GlobMatch
-    run_commands: CheckCommands
     make_tools: Callable[[Mission, Workspace], Tools]
     narrow: Callable[[Mission, str], Mission | None] = lambda mission, _sha: mission
     cancel: threading.Event = field(default_factory=threading.Event)
@@ -154,7 +126,7 @@ class Run:
         with self.telemetry.span("select"):
             issues = self.source.search()
             known = known_issues(pull_requests, attempts, self.mission, self.now())
-            selected, state.skipped = select(issues, self.mission, known, self.matches)
+            selected, state.skipped = select(issues, self.mission, known)
         state.selected = len(selected)
         state.groups = group(selected, self.mission.group)
         self.telemetry.issues("selected", len(selected))
@@ -318,13 +290,14 @@ class Run:
             attempt += 1
             with self.telemetry.span("fix", fixer=fixer.name, attempt=attempt):
                 fixed = fixer.fix(
-                    Request(
+                    FixRequest(
                         group=item,
                         rules=tuple(rules.values()),
                         workspace=workspace,
                         attempt=max(number, 1),
                         feedback=feedback,
                         previous_diff=previous,
+                        model_id=model_id,
                         max_tokens=budget.attempt_tokens(model_id) if model_id else 0,
                         deadline=budget.deadline,
                         cancel=self.cancel,
@@ -419,9 +392,9 @@ class Run:
             return Verification(checks=tuple(checks), failure=StopReason.POLICY)
         if tools.sonar is None:
             checks.append(CheckResult(name="sonar", status=CheckStatus.SKIPPED))
-            required = self.mission.delivery.require_sonar_verification
+            chosen = self.mission.verify.sonar == "none"
             return Verification(
-                checks=tuple(checks), failure=StopReason.SONAR if required else None
+                checks=tuple(checks), failure=None if chosen else StopReason.SONAR
             )
         with self.telemetry.span("scan"):
             clock = time.monotonic()
@@ -452,7 +425,7 @@ class Run:
             self.mission.verify.command_timeout_seconds, budget.seconds_left()
         )
         with self.telemetry.span(name):
-            check = self.run_commands(
+            check = run_commands(
                 name, commands, runner, timeout=timeout, cancel=self.cancel
             )
         if check.status is not CheckStatus.SKIPPED:

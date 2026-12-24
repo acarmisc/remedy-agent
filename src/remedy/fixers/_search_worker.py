@@ -13,23 +13,24 @@ import sys
 from pathlib import Path
 from typing import Any, Final
 
-from remedy.fixers._fs import FsError, Root, glob_regex
+from remedy.core.globs import matches as glob_matches
+from remedy.fixers._fs import FsError, Root, check_glob
 
 MAX_MATCHES: Final = 100
 MAX_LINE_CHARS: Final = 300
 MAX_FILES: Final = 5000
-MAX_REQUEST_BYTES: Final = 1 << 16
+MAX_REQUEST_BYTES: Final = 1 << 24
 
 
 def search(request: dict[str, Any]) -> dict[str, Any]:
     pattern = re.compile(str(request["regex"]))
-    glob = glob_regex(str(request["glob"]))
+    glob = check_glob(str(request["glob"]))
     root = Root(Path(str(request["root"])))
     matches: list[list[Any]] = []
     scanned = 0
     truncated = False
-    for rel in root.iter_files():
-        if not glob.match(rel):
+    for rel in request["files"]:
+        if not glob_matches(rel, glob):
             continue
         scanned += 1
         if scanned > MAX_FILES:

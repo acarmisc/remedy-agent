@@ -7,54 +7,6 @@ here fails the build instead of silently emptying a panel.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
-
-from remedy.core.models import StopReason
-
-OTHER = "other"
-
-
-class IssueOutcome(StrEnum):
-    SELECTED = "selected"
-    SKIPPED = "skipped"
-    FIXED = "fixed"
-    FAILED = "failed"
-    DEFERRED = "deferred"
-
-
-class PullRequestState(StrEnum):
-    OPEN = "open"
-    MERGED = "merged"
-    CLOSED = "closed"
-
-
-class VerificationStage(StrEnum):
-    SETUP = "setup"
-    BUILD = "build"
-    TEST = "test"
-    REPORTS = "reports"
-    SONAR = "sonar"
-
-
-class TokenKind(StrEnum):
-    INPUT = "input"
-    OUTPUT = "output"
-    CACHE_READ = "cache_read"
-    CACHE_WRITE = "cache_write"
-
-
-class RunStatus(StrEnum):
-    OK = "ok"
-    FAILED = "failed"
-
-
-STOP_REASONS: frozenset[str] = frozenset(r.value for r in StopReason)
-ISSUE_OUTCOMES: frozenset[str] = frozenset(o.value for o in IssueOutcome)
-PR_STATES: frozenset[str] = frozenset(s.value for s in PullRequestState)
-STAGES: frozenset[str] = frozenset(s.value for s in VerificationStage)
-TOKEN_KINDS: frozenset[str] = frozenset(k.value for k in TokenKind)
-
-MAX_MODEL_LABELS = 16
 
 VERIFICATION_BUCKETS_S: tuple[float, ...] = (
     1,
@@ -183,30 +135,3 @@ def prometheus_name(spec: MetricSpec) -> str:
     if spec.kind == "counter":
         tokens = [t for t in tokens if t != "total"] + ["total"]
     return "_".join(tokens)
-
-
-def closed(value: str, allowed: frozenset[str]) -> str:
-    return value if value in allowed else OTHER
-
-
-class BoundedLabel:
-    """First distinct values of a free-form label are kept; the rest become other."""
-
-    def __init__(self, limit: int = MAX_MODEL_LABELS) -> None:
-        self._limit = limit
-        self._seen: set[str] = set()
-
-    def __call__(self, value: str) -> str:
-        if value in self._seen:
-            return value
-        if len(self._seen) < self._limit:
-            self._seen.add(value)
-            return value
-        return OTHER
-
-
-def spec_by_name(name: str) -> MetricSpec:
-    for spec in METRICS:
-        if spec.name == name:
-            return spec
-    raise KeyError(name)

@@ -6,7 +6,8 @@ As of 0.1.0.
 GitHub API that writes real commits, git over HTTPS and a scripted model. A linter stands in for the
 Sonar scanner. Covered: a fix reaches a pull request; a fix that Sonar rejects, breaks tests or
 suppresses the rule does not; a second run opens no duplicate; termination cleans up; secrets reach
-neither output, prompts nor pull requests; isolation by sidecar and by uid.
+neither output, prompts nor pull requests; isolation by sidecar, and by the two users of
+the AgentCore entry script.
 
 **Not verified.** Nothing below has run once:
 
@@ -18,7 +19,7 @@ neither output, prompts nor pull requests; isolation by sidecar and by uid.
 | Image builds, on both architectures | `ci` on GitHub |
 | `helm lint` and `helm template`. The templates were rendered with a small stand-in | `ci` on GitHub |
 | AKS with Workload Identity and Key Vault | Install with `values-examples/aks.yaml` |
-| AgentCore, its Scheduler target and `uid` isolation there | Deploy the template in a test account |
+| AgentCore, its Scheduler target and the two-user entry script there | Deploy the template in a test account |
 | The Collector configuration and the metric names in the dashboard | Start the Collector and compare |
 
 Go to `propose` on a real repository only after the first two rows.

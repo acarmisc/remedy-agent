@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from typing import Any
+from unittest.mock import patch
 
 from remedy.config.models import Mission
 from remedy.core.models import (
@@ -39,8 +40,6 @@ class World:
             source=f.Source(self.issues),
             host=self.host,
             telemetry=self.telemetry,
-            matches=lambda path, patterns: "**" in patterns,
-            run_commands=self.commands,
             make_tools=self._tools,
         )
 
@@ -58,7 +57,8 @@ class World:
         )
 
     def run(self) -> RunResult:
-        return self.run_object.execute()
+        with patch("remedy.core.run.run_commands", self.commands):
+            return self.run_object.execute()
 
 
 def test_verified_fix_becomes_a_pull_request() -> None:
@@ -196,9 +196,7 @@ def test_missing_sonar_is_allowed_only_when_configured() -> None:
     strict = World(fix={"max_attempts": 1})
     strict.sonar = None
     assert strict.run().outcomes[0].reason is StopReason.SONAR
-    relaxed = World(
-        verify={"sonar": "none"}, delivery={"require_sonar_verification": False}
-    )
+    relaxed = World(verify={"sonar": "none"})
     relaxed.sonar = None
     assert relaxed.run().outcomes[0].status == "proposed"
     assert "Not verified by Sonar" in relaxed.host.bodies[0]

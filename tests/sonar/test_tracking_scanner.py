@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 
 import pytest
@@ -23,7 +24,7 @@ from remedy.verify.scanner import (
     read_repo_properties,
     render_properties,
 )
-from remedy.verify.tracking import compare, compare_detailed
+from remedy.verify.tracking import compare_detailed
 
 FAKE = Path(__file__).with_name("fake_scanner.py")
 TOKEN = "tok-SCAN-987654"
@@ -47,6 +48,13 @@ def issue(
         line=line,
         line_hash=hash_,
     )
+
+
+def compare(
+    target: Sequence[Issue], before: Sequence[Issue], after: Sequence[Issue]
+) -> tuple[tuple[Issue, ...], tuple[Issue, ...], tuple[Issue, ...]]:
+    r = compare_detailed(target, before, after)
+    return r.resolved, r.remaining, r.introduced
 
 
 # --- tracking ----------------------------------------------------------------

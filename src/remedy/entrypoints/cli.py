@@ -100,34 +100,15 @@ def serve(
 
 
 @app.command()
-def mcp(
-    transport: Annotated[str, typer.Option(help="stdio or http")] = "stdio",
-    host: str = "127.0.0.1",
-    port: int = 8081,
-    missions_dir: MissionsDir = _MISSIONS,
-    defaults: Defaults = None,
-) -> None:
-    """MCP server that lists missions and starts runs."""
+def mcp(missions_dir: MissionsDir = _MISSIONS, defaults: Defaults = None) -> None:
+    """MCP server over stdio. Over HTTP it is /mcp of `serve`."""
     from remedy.entrypoints.mcp_server import create_mcp
 
     configure_logging()
     wiring.redact_known_secrets()
     runs = _manager(missions_dir, defaults)
-    server = create_mcp(runs)
     try:
-        if transport == "stdio":
-            server.run()
-        elif transport == "http":
-            import uvicorn
-
-            from remedy.entrypoints.auth import BearerAuth, server_token
-
-            protected = BearerAuth(
-                server.streamable_http_app(host=host), server_token()
-            )
-            uvicorn.run(protected, host=host, port=port, log_config=None)
-        else:
-            raise ConfigError("--transport must be stdio or http")
+        create_mcp(runs).run()
     finally:
         runs.stop()
 
@@ -153,29 +134,6 @@ def workspace(
     serve_workspace(
         socket, root, home=home, env_passthrough=wiring.TOOLCHAIN_ENV, stop=stop
     )
-
-
-@app.command()
-def janitor(
-    mission: MissionName,
-    missions_dir: MissionsDir = _MISSIONS,
-    defaults: Defaults = None,
-    older_than_hours: float = 24,
-) -> None:
-    """Delete temporary Sonar projects that a killed run left behind."""
-    from remedy.verify.sonar import janitor as clean
-
-    loaded = _load(mission, missions_dir, defaults)
-    _logging(loaded, "janitor")
-    sonar = loaded.mission.sonar
-    with wiring.sonar_client(sonar, Secret.SONAR_SCAN) as client:
-        deleted = clean(
-            client,
-            loaded.mission.verify.temp_project_prefix,
-            older_than_hours,
-            protected_key=sonar.project,
-        )
-    typer.echo(f"deleted {len(deleted)} temporary project(s)")
 
 
 @config_app.command("validate")

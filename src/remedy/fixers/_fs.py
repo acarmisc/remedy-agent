@@ -13,10 +13,8 @@ import codecs
 import contextlib
 import errno
 import os
-import re
 import secrets
 import stat
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -76,30 +74,10 @@ def validate_relpath(path: str) -> tuple[str, ...]:
     return tuple(parts)
 
 
-def glob_regex(pattern: str) -> re.Pattern[str]:
-    """Translate a glob with `**` into a regex. Only literals and bounded wildcards
-    are emitted, so matching cannot backtrack catastrophically."""
+def check_glob(pattern: str) -> str:
     if not 0 < len(pattern) <= MAX_GLOB_CHARS or "\x00" in pattern:
         raise FsError(f"glob must be 1 to {MAX_GLOB_CHARS} characters")
-    out: list[str] = []
-    i = 0
-    while i < len(pattern):
-        if pattern.startswith("**/", i):
-            out.append("(?:.*/)?")
-            i += 3
-        elif pattern.startswith("**", i):
-            out.append(".*")
-            i += 2
-        elif pattern[i] == "*":
-            out.append("[^/]*")
-            i += 1
-        elif pattern[i] == "?":
-            out.append("[^/]")
-            i += 1
-        else:
-            out.append(re.escape(pattern[i]))
-            i += 1
-    return re.compile("".join(out) + r"\Z")
+    return pattern
 
 
 def _hidden(name: str) -> bool:
@@ -257,33 +235,6 @@ class Root:
             os.close(fd)
         finally:
             os.close(dfd)
-
-    def iter_files(self) -> Iterator[str]:
-        """Regular files as POSIX paths, sorted per directory. Links, `.git` and
-        temporary files are skipped, and nothing is followed."""
-        fd = os.open(self._root, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
-        yield from _walk(fd, "", 0)
-
-
-def _walk(fd: int, prefix: str, depth: int) -> Iterator[str]:
-    try:
-        if depth > MAX_DEPTH:
-            return
-        with os.scandir(fd) as scan:
-            entries = sorted(scan, key=lambda entry: entry.name)
-        for entry in entries:
-            if _hidden(entry.name) or entry.is_symlink():
-                continue
-            if entry.is_dir(follow_symlinks=False):
-                try:
-                    child = os.open(entry.name, _DIR_FLAGS, dir_fd=fd)
-                except OSError:
-                    continue
-                yield from _walk(child, f"{prefix}{entry.name}/", depth + 1)
-            elif entry.is_file(follow_symlinks=False):
-                yield f"{prefix}{entry.name}"
-    finally:
-        os.close(fd)
 
 
 def _decode(data: bytes, mode: int) -> TextFile:

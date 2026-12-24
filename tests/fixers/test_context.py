@@ -15,12 +15,12 @@ from strands.tools.executors import SequentialToolExecutor
 
 from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
 from remedy.core.models import CommandResult, StopReason
+from remedy.core.ports import FixRequest
 from remedy.fixers.engine import allowed_tool_names, build_agent, make_model
 from remedy.fixers.llm import LlmFixer
 from remedy.fixers.prompt import system_prompt
 from remedy.fixers.tools import ToolGuard
 from tests.fixers.helpers import (
-    FakeRequest,
     FakeRunner,
     FakeWorkspace,
     ScriptedModel,
@@ -28,8 +28,10 @@ from tests.fixers.helpers import (
     calls,
     make_group,
     make_issue,
+    make_request,
     make_rule,
     say,
+    tree_files,
     write_tree,
 )
 
@@ -58,7 +60,7 @@ def _fixer(
     runner: Any = None,
     max_tokens: int = 10_000_000,
     holder: list[ScriptedModel] | None = None,
-) -> tuple[LlmFixer, FakeRequest]:
+) -> tuple[LlmFixer, FixRequest]:
     models = holder if holder is not None else []
 
     def factory(model_id: str, tags: tuple[str, ...]) -> ScriptedModel:
@@ -88,7 +90,7 @@ def _fixer(
         {},
         model_factory=factory,
     )
-    request = FakeRequest(
+    request = make_request(
         group=make_group(make_issue(path="big.txt", line=1)),
         workspace=FakeWorkspace(root),
         rules=[make_rule()],
@@ -307,6 +309,7 @@ def test_sequential_executor_is_configured_for_both_engines(tmp_path: Path) -> N
         runner=FakeRunner(),
         checks={},
         can_edit=lambda rel: None,
+        files=lambda: tree_files(tmp_path),
         stop=threading.Event(),
     )
     for engine in ("harness", "sdk"):
@@ -364,7 +367,7 @@ def test_cancel_during_a_blocking_tool_returns_within_two_seconds(
         ws, [call("run_check", name="test"), say("never")], runner=BlockingRunner()
     )
     external = threading.Event()
-    request = FakeRequest(
+    request = make_request(
         group=request.group,
         workspace=request.workspace,
         rules=request.rules,

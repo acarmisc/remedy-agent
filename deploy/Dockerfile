@@ -2,7 +2,7 @@
 #
 # remedy-agent image. Two final targets:
 #   runtime    Python, Node.js, uv, npm, pnpm, yarn, ruff and Biome (default)
-#   agentcore  the same with USER 0, only for isolation "uid" on AgentCore (see README)
+#   agentcore  the same, split into two users by an entry script, for AgentCore
 #
 # Versions come from deploy/versions.env. Build with `just image <target>` or CI, which pass
 # every line of that file as a build argument.
@@ -133,10 +133,12 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
 WORKDIR /app
 USER 10001:10001
 
-# Only for isolation "uid" on AgentCore: the process must start as root to drop to
-# sandbox_uid for build and test commands. Kubernetes uses "sidecar" and never needs it.
+# AgentCore has no sidecars, so the entry script starts as root and splits the container
+# into two unprivileged users. Kubernetes never needs this image.
 FROM runtime AS agentcore
 USER 0:0
+COPY --chmod=0755 deploy/agentcore/entry.sh /usr/local/bin/remedy-two-users
+ENTRYPOINT ["tini", "-g", "--", "remedy-two-users"]
 
 # Last on purpose: a build without --target must produce a non-root image.
 FROM runtime AS default

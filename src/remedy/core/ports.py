@@ -10,6 +10,7 @@ from __future__ import annotations
 import threading
 from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -64,6 +65,16 @@ class CommandRunner(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Change:
+    path: str
+    status: str
+    """added | modified | deleted | symlink (any link or submodule change)"""
+    added: int
+    removed: int
+    executable: bool
+
+
 class Workspace(Protocol):
     """A checkout whose git metadata is private to the agent."""
 
@@ -84,6 +95,10 @@ class Workspace(Protocol):
 
     def changes(self) -> Sequence[Change]: ...
 
+    def files(self) -> Sequence[str]:
+        """Tracked files and new ones that git does not ignore."""
+        ...
+
     def read_base(self, path: str) -> bytes | None: ...
 
     def is_ignored(self, path: str) -> bool:
@@ -91,47 +106,21 @@ class Workspace(Protocol):
         ...
 
 
-class Change(Protocol):
-    @property
-    def path(self) -> str: ...
-    @property
-    def status(self) -> str:
-        """added | modified | deleted | symlink (any link or submodule change)"""
-        ...
-
-    @property
-    def added(self) -> int: ...
-    @property
-    def removed(self) -> int: ...
-    @property
-    def executable(self) -> bool: ...
-
-
-class FixRequest(Protocol):
-    @property
-    def group(self) -> IssueGroup: ...
-    @property
-    def rules(self) -> Sequence[RuleInfo]: ...
-    @property
-    def workspace(self) -> Workspace: ...
-    @property
-    def attempt(self) -> int:
-        """1 for the first attempt. The tree is at base at every attempt."""
-        ...
-
-    @property
-    def feedback(self) -> str: ...
-    @property
-    def previous_diff(self) -> str: ...
-    @property
-    def max_tokens(self) -> int: ...
-    @property
-    def deadline(self) -> float:
-        """time.monotonic() value after which the fixer must have returned."""
-        ...
-
-    @property
-    def cancel(self) -> threading.Event: ...
+@dataclass(frozen=True)
+class FixRequest:
+    group: IssueGroup
+    rules: Sequence[RuleInfo]
+    workspace: Workspace
+    attempt: int
+    """1 for the first attempt. The tree is at base at every attempt."""
+    feedback: str
+    previous_diff: str
+    model_id: str | None
+    """Decided by the run, which also prices it. None without a model."""
+    max_tokens: int
+    deadline: float
+    """time.monotonic() value after which the fixer must have returned."""
+    cancel: threading.Event
 
 
 class Fixer(Protocol):

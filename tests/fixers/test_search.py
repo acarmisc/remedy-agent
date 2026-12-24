@@ -11,7 +11,7 @@ import pytest
 
 from remedy.fixers._fs import MAX_FILE_BYTES, FsError, Root
 from remedy.fixers.tools import MAX_REGEX_CHARS, ToolState, build_tools
-from tests.fixers.helpers import FakeRunner, write_tree
+from tests.fixers.helpers import FakeRunner, tree_files, write_tree
 
 
 def _search_tool(root: Path, timeout: float = 3.0) -> Any:
@@ -20,6 +20,7 @@ def _search_tool(root: Path, timeout: float = 3.0) -> Any:
         runner=FakeRunner(),
         checks={},
         can_edit=lambda rel: None,
+        files=lambda: tree_files(root),
         stop=threading.Event(),
         search_timeout=timeout,
     )

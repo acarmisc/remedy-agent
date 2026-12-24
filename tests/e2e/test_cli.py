@@ -40,7 +40,7 @@ repo:
   git_url: https://localhost:{https}
 select: {{rules: {{allow: ["{rule}"]}}}}
 verify:
-  test: ["env > env-seen.log; mv env-seen.log $HOME/; {test}"]
+  test: ['env > env-seen.log; mv env-seen.log $HOME/; {test}']
   isolation: {isolation}
   sidecar_socket: {socket}
 budget: {{usd_per_run: 1}}
@@ -60,16 +60,15 @@ def world(tmp_path: Path) -> World:
     return made
 
 
-def start(
+def write_mission(
     world: World,
-    *extra: str,
+    *,
     engine: str = "harness",
     isolation: str = "process",
     socket: str = "/unused.sock",
-    python: str = sys.executable,
     rule: str = "python:S1481",
-    test: str = "",
-) -> subprocess.Popen[str]:
+    test: str = f"{sys.executable} -B tests/check.py",
+) -> Path:
     missions = world.tmp / "missions"
     missions.mkdir(exist_ok=True)
     text = MISSION.format(
@@ -79,10 +78,14 @@ def start(
         isolation=isolation,
         socket=socket,
         rule=rule,
-        test=test or f"{python} -B tests/check.py",
+        test=test,
     )
     (missions / "demo.yaml").write_text(text)
-    env = {
+    return missions
+
+
+def environment(world: World) -> dict[str, str]:
+    return {
         "PATH": os.environ["PATH"],
         "HOME": str(world.tmp / "home"),
         "GIT_SSL_CAINFO": str(world.ca),
@@ -97,11 +100,19 @@ def start(
         "REMEDY_LLM_API_KEY": "llm-key",
         "PYTHONHASHSEED": "0",
     }
+
+
+def start(world: World, *extra: str, **mission: str) -> subprocess.Popen[str]:
+    missions = write_mission(world, **mission)
     command = [sys.executable, "-m", "remedy.entrypoints.cli", "run"]
     command += ["--mission", "demo", "--missions-dir", str(missions)]
     command += ["--output", str(world.tmp / "result.json"), *extra]
     return subprocess.Popen(
-        command, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        command,
+        env=environment(world),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
     )
 
 
@@ -110,8 +121,9 @@ def finish(process: subprocess.Popen[str]) -> tuple[int, str]:
     return process.returncode, output
 
 
-def result(world: World) -> dict[str, Any]:
-    data: dict[str, Any] = json.loads((world.tmp / "result.json").read_text())
+def result(world: World, folder: Path | None = None) -> dict[str, Any]:
+    text = ((folder or world.tmp) / "result.json").read_text()
+    data: dict[str, Any] = json.loads(text)
     return data
 
 
@@ -174,6 +186,10 @@ def test_a_fix_that_sonar_rejects_is_never_proposed(world: World) -> None:
     assert world.pulls == []
     assert "[sonar] introduced: python:S1481" in json.dumps(world.llm_requests[-1])
 
+    calls = len(world.llm_requests)
+    finish(start(world))
+    assert len(world.llm_requests) == calls, "a failed issue must wait, not burn tokens"
+
 
 def test_a_fix_that_breaks_tests_is_never_proposed(world: World) -> None:
     def breaks(_request: dict[str, Any], turn: int) -> dict[str, Any]:
@@ -231,17 +247,6 @@ def test_termination_cleans_up(world: World) -> None:
     assert world.pulls == []
 
 
-@pytest.mark.skipif(os.geteuid() != 0, reason="uid isolation needs root")
-def test_uid_isolation_end_to_end(world: World) -> None:
-    for parent in [world.tmp, *world.tmp.parents]:
-        if parent != Path("/"):
-            parent.chmod(parent.stat().st_mode | 0o055)
-    world.reply = good_model
-    code, output = finish(start(world, isolation="uid", python="/usr/bin/python3"))
-    assert code == 0, output
-    assert result(world)["outcomes"][0]["status"] == "proposed", output
-
-
 def test_a_failed_run_has_a_failing_exit_code(world: World) -> None:
     world.scanner.write_text("#!/bin/sh\necho scan-token; exit 3\n")
     code, output = finish(start(world))
@@ -297,11 +302,9 @@ def test_servers_start_and_require_the_token(world: World, server: str) -> None:
     with socket_module.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
-    command = [sys.executable, "-m", "remedy.entrypoints.cli", server]
+    command = [sys.executable, "-m", "remedy.entrypoints.cli", "serve"]
     command += ["--host", "0.0.0.0", "--port", str(port)]
     command += ["--missions-dir", str(world.tmp / "missions")]
-    if server == "mcp":
-        command += ["--transport", "http"]
     env = {
         "PATH": os.environ["PATH"],
         "REMEDY_API_TOKEN": "t" * 40,

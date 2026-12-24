@@ -2,9 +2,8 @@ from __future__ import annotations
 
 import json
 import sys
-from collections.abc import Iterator, Mapping
-from contextlib import contextmanager
-from datetime import UTC, datetime, timedelta
+from collections.abc import Mapping
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
 
@@ -28,7 +27,7 @@ from remedy.sources.mcp import (
     _reported_total,
 )
 from remedy.verify.scanner import SonarScanner
-from remedy.verify.sonar import SonarScanVerifier, _guard_temp_key, janitor
+from remedy.verify.sonar import SonarScanVerifier, _guard_temp_key, remove_leftovers
 
 FAKE = Path(__file__).with_name("fake_scanner.py")
 REAL = "real-proj"
@@ -66,11 +65,8 @@ class FakeApi:
             return {"profiles": [{"key": "p1", "name": "Py Way", "language": "py"}]}
         if endpoint == "/api/ce/task":
             return {"task": {"status": "SUCCESS"}}
-        if endpoint == "/api/projects/search":
-            return {
-                "components": self.components,
-                "paging": {"total": len(self.components)},
-            }
+        if endpoint == "/api/components/search":
+            return {"components": self.components}
         raise AssertionError(f"unexpected GET {endpoint}")
 
     def post(self, endpoint: str, data: Mapping[str, str]) -> Any:
@@ -126,6 +122,9 @@ class FakeWorkspace:
     def is_ignored(self, path: str) -> bool:
         return False
 
+    def files(self) -> list[str]:
+        return []
+
     def read_base(self, path: str) -> bytes | None:
         return None
 
@@ -176,17 +175,13 @@ class Harness:
         def issues_for(key: str, branch: str | None) -> FakeSource:
             return FakeSource(self.queue, self.searches, key, branch)
 
-        @contextmanager
-        def scan_base() -> Iterator[Path]:
-            yield self.base
-
         return SonarScanVerifier(
             self.api,
             sonar=self.sonar,
             verify=self.verify_cfg,
             scanner=scanner,
             issues_for=issues_for,
-            scan_base=scan_base,
+            base_tree=self.base,
             base_sha="base",
             run_id=run_id,
         )
@@ -394,38 +389,23 @@ def test_symlinked_scan_root_is_refused(tmp_path: Path) -> None:
     assert not h.log.exists(), "the scanner must not start on a symlinked root"
 
 
-# --- janitor ----------------------------------------------------------------
+# --- leftovers --------------------------------------------------------------
 
 
-def component(key: str, when: str | None) -> dict[str, Any]:
-    item: dict[str, Any] = {"key": key}
-    if when is not None:
-        item["lastAnalysisDate"] = when
-    return item
-
-
-def test_janitor_deletes_only_old_prefixed_projects() -> None:
-    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
-    old = (now - timedelta(hours=30)).strftime("%Y-%m-%dT%H:%M:%S%z")
-    fresh = (now - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%S%z")
+def test_only_old_projects_of_killed_runs_are_deleted() -> None:
     api = FakeApi()
-    api.components = [
-        component(PREFIX + "old", old),
-        component(PREFIX + "fresh", fresh),
-        component(PREFIX + "never", None),
-        component(REAL, old),
-        component("other-" + "old", old),
+    old = PREFIX + "20261222-030000-0a1b2c3d"
+    names = [
+        old,
+        PREFIX + "20261224-090000-0a1b2c3d",
+        PREFIX + "handmade",
+        "x" + old,
+        REAL,
     ]
-    deleted = janitor(api, PREFIX, 24, protected_key=REAL, now=now)
-    assert deleted == [PREFIX + "old"]
-    assert posts_to(api, "/api/projects/delete") == [{"project": PREFIX + "old"}]
-
-
-def test_janitor_refuses_invalid_prefix() -> None:
-    with pytest.raises(ValueError):
-        janitor(FakeApi(), "x", 1)
-    with pytest.raises(ValueError):
-        janitor(FakeApi(), PREFIX, 0)
+    api.components = [{"key": name} for name in names]
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    assert remove_leftovers(api, PREFIX, now) == [old]
+    assert posts_to(api, "/api/projects/delete") == [{"project": old}]
 
 
 # --- MCP response parsing ----------------------------------------------------

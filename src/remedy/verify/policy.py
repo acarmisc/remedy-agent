@@ -15,14 +15,14 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from remedy.config.models import FixConfig
+from remedy.core.globs import matches, matches_any
 from remedy.core.models import CheckResult, CheckStatus
 from remedy.core.ports import Change, Workspace
-from remedy.verify.globs import matches, matches_any
 
 NAME = "policy"
 NO_CHANGE = "no changes"
@@ -286,9 +286,8 @@ def _normalise(path: str) -> str | None:
 
 
 class DiffPolicy:
-    def __init__(self, config: FixConfig, group_paths: Iterable[str] = ()) -> None:
+    def __init__(self, config: FixConfig) -> None:
         self._config = config
-        self.group_paths: tuple[str, ...] = tuple(group_paths)
         self._protected = tuple(
             p.lower() for p in (*BUILT_IN_PROTECTED, *config.protected_paths)
         )
@@ -306,9 +305,6 @@ class DiffPolicy:
 
     def is_test(self, path: str) -> bool:
         return matches_any(path.lower(), (p.lower() for p in TEST_PATTERNS))
-
-    def is_empty(self, workspace: Workspace) -> bool:
-        return not tuple(workspace.changes())
 
     def check(self, workspace: Workspace) -> CheckResult:
         """PASSED when the diff may become a PR, FAILED with reasons otherwise. SKIPPED

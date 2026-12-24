@@ -62,10 +62,8 @@ def test_sidecar_home_is_separate_and_the_agent_state_is_private() -> None:
 
 def test_every_command_gets_the_missions_directory() -> None:
     cronjobs = read_text(CHART / "templates" / "cronjob-mission.yaml")
-    janitor = read_text(CHART / "templates" / "cronjob-janitor.yaml")
     deployment = read_text(CHART / "templates" / "deployment.yaml")
     assert '"--missions-dir" "/etc/remedy/missions"' in cronjobs
-    assert '"--missions-dir" "/etc/remedy/missions"' in janitor
     assert '"--missions-dir" "/etc/remedy/missions"' in deployment
 
 

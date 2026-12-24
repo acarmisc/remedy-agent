@@ -39,10 +39,6 @@ Parameters:
     Type: String
     AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
     Description: Secrets Manager ARN of the LLM API key (LLM_API_KEY).
-  ProtocolVersion:
-    Type: String
-    Default: HTTP
-    AllowedValues: [HTTP, MCP, A2A, AGUI]
   DisableAdotObservability:
     Type: String
     Default: "true"
@@ -116,16 +112,13 @@ Resources:
         NetworkModeConfig:
           SecurityGroups: !Ref SecurityGroupIds
           Subnets: !Ref SubnetIds
-      ProtocolConfiguration: !Ref ProtocolVersion
+      ProtocolConfiguration: HTTP
       EnvironmentVariables:
         REMEDY_TRUST_PLATFORM_AUTH: "true"
         REMEDY_SONAR_TOKEN_SECRET_ID: !Ref SonarReadTokenSecretArn
         REMEDY_SONAR_SCAN_TOKEN_SECRET_ID: !Ref SonarScanTokenSecretArn
         REMEDY_GITHUB_TOKEN_SECRET_ID: !Ref GithubTokenSecretArn
         REMEDY_LLM_API_KEY_SECRET_ID: !Ref LlmApiKeySecretArn
-        REMEDY_WORK_DIR: /tmp/remedy/work
-        REMEDY_STATE_DIR: /tmp/remedy/private-state
-        HOME: /tmp
         DISABLE_ADOT_OBSERVABILITY: !Ref DisableAdotObservability
         OTEL_EXPORTER_OTLP_ENDPOINT: !If [HasOtlp, !Ref OtlpEndpoint, !Ref AWS::NoValue]
         OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf

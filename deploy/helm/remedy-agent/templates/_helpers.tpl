@@ -56,12 +56,12 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- range .Values.keyVault.objects -}}{{- $names = append $names .alias -}}{{- end -}}
 {{- end -}}
 {{- if not (has "API_TOKEN" $names) -}}
-{{- fail "serve and mcp require the API_TOKEN secret: they must not run unauthenticated" -}}
+{{- fail "serve requires the API_TOKEN secret: it must not run unauthenticated" -}}
 {{- end -}}
 {{- end -}}
 
 {{/*
-Pod template shared by missions, janitor, serve and mcp. Two containers:
+Pod template shared by missions and serve. Two containers:
   agent      secrets, private state and the scanner token. Runs as podSecurity.agentUid.
   workspace  native sidecar (initContainer with restartPolicy Always). No secrets, no state,
              no ConfigMap, no token. It runs mission commands against /work with HOME set to
@@ -190,7 +190,7 @@ containers:
       - name: OTEL_SERVICE_NAME
         value: remedy-agent
       - name: OTEL_RESOURCE_ATTRIBUTES
-        value: {{ printf "deployment.environment=%s,remedy.component=%s" ($v.telemetry.environment | default "unset") $.component | quote }}
+        value: {{ printf "deployment.environment.name=%s,remedy.component=%s" ($v.telemetry.environment | default "unset") $.component | quote }}
       {{- end }}
     {{- with .ports }}
     ports:
@@ -200,8 +200,7 @@ containers:
         protocol: TCP
       {{- end }}
     {{- end }}
-    {{- with .probe }}
-    {{- if eq . "http" }}
+    {{- if .probe }}
     readinessProbe:
       httpGet: {path: /ping, port: http}
       periodSeconds: 10
@@ -209,15 +208,6 @@ containers:
       httpGet: {path: /ping, port: http}
       periodSeconds: 20
       failureThreshold: 3
-    {{- else }}
-    readinessProbe:
-      tcpSocket: {port: mcp}
-      periodSeconds: 10
-    livenessProbe:
-      tcpSocket: {port: mcp}
-      periodSeconds: 20
-      failureThreshold: 3
-    {{- end }}
     {{- end }}
     resources:
       {{- toYaml $v.resources | nindent 6 }}

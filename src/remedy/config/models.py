@@ -63,7 +63,6 @@ class SonarConfig(Section):
 
 
 class RepoConfig(Section):
-    provider: Literal["github"] = "github"
     slug: str = Field(pattern=SLUG)
     base: str = "main"
     api_url: str = Field(
@@ -138,12 +137,11 @@ class VerifyConfig(Section):
         default=900, gt=0, le=7200, description="For all commands of one stage"
     )
     scan_timeout_seconds: float = Field(default=1800, gt=0)
-    isolation: Literal["process", "uid", "sidecar"] = Field(
+    isolation: Literal["process", "sidecar"] = Field(
         default="sidecar",
         description="Who runs repository commands. `process` lets them read the "
         "agent's credentials: local development only",
     )
-    sandbox_uid: int = Field(default=10002, ge=1000)
     sidecar_socket: str = "/run/remedy/workspace.sock"
 
 
@@ -164,9 +162,10 @@ class DeliveryConfig(Section):
     retry_after_days: int = Field(default=14, ge=0)
     max_failures: int = Field(default=3, ge=1)
     status_issue: bool = Field(
-        default=False, description="Remember failures in a GitHub issue (Issues: write)"
+        default=True,
+        description="Remember failed attempts in one GitHub issue, so that the same "
+        "issues are not tried every night. Needs Issues: write",
     )
-    require_sonar_verification: bool = True
 
 
 class Price(Section):
@@ -243,11 +242,6 @@ class Mission(Section):
                 raise ValueError(
                     "budget.usd_per_run needs model.prices for: " + ", ".join(missing)
                 )
-        if self.verify.sonar == "none" and self.delivery.require_sonar_verification:
-            raise ValueError(
-                "verify.sonar is none: set delivery.require_sonar_verification to "
-                "false to accept pull requests that Sonar has not verified"
-            )
         return self
 
 

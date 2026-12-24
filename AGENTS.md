@@ -4,7 +4,7 @@ One idea: the model only edits files. Everything else is deterministic Python.
 
 - `core/models.py` and `core/ports.py` are the contracts. Change them deliberately.
 - Adapters depend on `core` and `config`, never on each other. `entrypoints/wiring.py`
-  is the only place that builds concrete adapters.
+  is the only place that builds the adapters of a run.
 - The workspace is hostile. No privileged process runs code, follows symlinks or reads
   configuration from it. Git metadata and credentials live elsewhere.
 - Credentials never appear in argv, URLs, logs, spans, exceptions or prompts.

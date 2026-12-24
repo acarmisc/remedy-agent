@@ -7,5 +7,5 @@ description: Find out why a remedy-agent run or issue group failed. Use for a fa
 3. For a group, read `reason`: `policy` (the diff touched a protected file, grew too large or suppressed a rule), `build`, `test`, `sonar` (issue still open or new issues).
 4. Open the trace of the session `run_id` in Langfuse. Content is absent unless `telemetry.capture_content` is on.
 5. "branch already exists" with no open pull request: an earlier run died between the two steps. Delete the branch.
-6. Temporary Sonar projects left behind: `remedy janitor --mission NAME`.
+6. Temporary Sonar projects left behind by a killed run: the next run deletes those older than a day.
 Never paste code or logs of a customer into a public issue.

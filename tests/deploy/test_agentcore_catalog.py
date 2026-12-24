@@ -23,9 +23,7 @@ def test_runtime_uses_vpc_mode_and_the_documented_properties() -> None:
         "Subnets",
     }
     assert "ContainerUri" in props["AgentRuntimeArtifact"]["ContainerConfiguration"]
-    # The loader turns !Ref into the parameter name; the parameter defaults to HTTP.
-    assert props["ProtocolConfiguration"] == "ProtocolVersion"
-    assert _template()["Parameters"]["ProtocolVersion"]["Default"] == "HTTP"
+    assert props["ProtocolConfiguration"] == "HTTP"
 
 
 def test_image_parameter_refuses_tags() -> None:

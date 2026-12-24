@@ -6,7 +6,7 @@ execution role, an EventBridge Scheduler schedule per mission, and a dead-letter
 Confirmed against the AWS CloudFormation reference: `AgentRuntimeName` (pattern
 `[a-zA-Z][a-zA-Z0-9_]{0,47}`), `AgentRuntimeArtifact.ContainerConfiguration.ContainerUri`,
 `NetworkConfiguration` with `NetworkMode: VPC` and `NetworkModeConfig.{SecurityGroups,Subnets}`,
-`ProtocolConfiguration` (`HTTP | MCP | A2A | AGUI`), `EnvironmentVariables` and `RoleArn`.
+`ProtocolConfiguration`, `EnvironmentVariables` and `RoleArn`.
 
 ## Deploy
 
@@ -34,12 +34,12 @@ Use the digest that `mirror-ecr.yml` copied. Tags are rejected by the template.
   ARNs only. A customer KMS key needs its own `kms:Decrypt` grant.
 - **Health.** `/ping` must answer `HealthyBusy` while a run is active, and `/invocations` must answer
   at once. Both are CLI behaviour: the template cannot enforce them.
-- **Isolation.** The sidecar pattern cannot run here. Missions must use `verify.isolation: process`
-  or `uid`. Use `uid` with the `agentcore` image: it starts as root and drops to an
-  unprivileged uid for every build and test command. With `process`, repository code runs as the
-  agent and can read its credentials: use it only for repositories you fully trust. Sandboxed
-  code also shares the network and, whatever the uid, can reach the runtime's metadata endpoint
-  and so the execution role. Keep that role minimal. Kubernetes with the sidecar is stronger.
+- **Isolation.** AgentCore has no sidecars. The `agentcore` image starts as root and its entry script
+  splits the container into two unprivileged users: the agent, and a workspace server that runs build
+  and test commands without credentials. Missions keep `verify.isolation: sidecar`, as on Kubernetes.
+  Sandboxed code shares the network and can reach the runtime's metadata endpoint, and so the
+  execution role. Keep that role minimal. **Not verified:** that AgentCore lets the container start as
+  root and change users.
 - **Missions.** The image holds none. Build a small derived image that copies them:
   `FROM <agentcore image>` and `COPY missions/ /etc/remedy/missions/`.
 - **Scheduler timeout.** EventBridge Scheduler's universal targets wait for the response. A
@@ -55,9 +55,6 @@ Use the digest that `mirror-ecr.yml` copied. Tags are rejected by the template.
   state to a session.
 - **Observability.** `DISABLE_ADOT_OBSERVABILITY=true` is set by default, so the runtime's own ADOT
   auto-instrumentation does not duplicate remedy's OTLP spans. Confirm the flag's effect in your region.
-- **Paths.** `/tmp/remedy/work` and `/tmp/remedy/private-state` assume a writable `/tmp` in the runtime.
-  AgentCore runs one container, so checkouts and private state share a container but not a process
-  boundary: use `verify.isolation: process` or `uid`, as above.
 - **Execution role.** The network-interface actions use `Resource: "*"`. The ENI ARNs were not
   confirmed, so that statement is broader than it should be.
 

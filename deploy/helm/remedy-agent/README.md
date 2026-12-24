@@ -43,8 +43,7 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 | `networkPolicy.egress` | `[]` (DNS only) | CIDR and port rules for GitHub, SonarQube and the LLM endpoint. |
 | `cilium.enabled`, `cilium.egressFqdns` | off | FQDN egress through a CiliumNetworkPolicy (Cilium only; 443/TCP). |
 | `telemetry.otlpEndpoint`, `environment` | `""` | Sets OTEL_* variables. Prompt capture stays off unless a mission sets `telemetry.capture_content`. |
-| `janitor.enabled`, `schedule` | off, `17 4 * * *` | One janitor CronJob per mission. |
-| `serve.enabled`, `mcp.enabled` | off | ClusterIP Deployments. They need `API_TOKEN` in `secrets.keys`. Serve has one replica, because run state is per pod. |
+| `serve.enabled` | off | One ClusterIP Deployment with the HTTP API, and MCP at `/mcp`. Needs the `API_TOKEN` secret. One replica: run state lives in the pod. |
 
 `values.schema.json` is strict: unknown keys fail `helm lint`.
 

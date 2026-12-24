@@ -31,19 +31,16 @@ prometheus exporter produces; the dashboard and alerts use the Prometheus names.
 
 | OpenTelemetry | Type | Labels | Prometheus name | Meaning |
 |---|---|---|---|---|
-| `remedy.issues` | counter | `outcome` (selected, skipped, fixed, failed, deferred, other) | `remedy_issues_total` | Issue groups by outcome |
+| `remedy.issues` | counter | `outcome` (selected, skipped, fixed, failed, deferred) | `remedy_issues_total` | Issue groups by outcome |
 | `remedy.prs.opened` | counter | | `remedy_prs_opened_total` | Pull requests opened |
-| `remedy.prs` | gauge | `state` (open, merged, closed, other) | `remedy_prs` | Current PRs by state |
+| `remedy.prs` | gauge | `state` (open, merged, closed) | `remedy_prs` | Current PRs by state |
 | `remedy.llm.tokens` | counter | `model`, `kind` (input, output, cache_read, cache_write) | `remedy_llm_tokens_total` | Tokens |
 | `remedy.llm.cost` | counter, unit USD | `model` | `remedy_llm_cost_USD_total` | Cost |
-| `remedy.verification.duration` | histogram, s | `stage` (setup, build, test, reports, sonar, other) | `remedy_verification_duration_seconds` | Stage duration, buckets 1 s to 1 h |
-| `remedy.stops` | counter | `reason` (StopReason values, other) | `remedy_stops_total` | Early stops |
+| `remedy.verification.duration` | histogram, s | `stage` (setup, build, test, reports, sonar) | `remedy_verification_duration_seconds` | Stage duration, buckets 1 s to 1 h |
+| `remedy.stops` | counter | `reason` (StopReason values) | `remedy_stops_total` | Early stops |
 | `remedy.runs` | counter | `status` (ok, failed) | `remedy_runs_total` | Finished runs |
 | `remedy.run.duration` | histogram, s | | `remedy_run_duration_seconds` | Run duration |
 | `remedy.last_success` | gauge, s | | `remedy_last_success_seconds` | Unix time of the last successful run |
-
-Label values outside these sets become `other`. The `model` label keeps the first 16 distinct
-values and then uses `other`.
 
 Counters are exported as deltas. The Collector's `deltatocumulative` processor keeps the
 running total, so a job restart does not reset a series.
@@ -83,7 +80,7 @@ allowed.
 2. Set on the agent:
    - `OTEL_EXPORTER_OTLP_ENDPOINT=http://<collector>:4318`
    - `OTEL_SERVICE_NAME` (optional, default `remedy-agent`)
-   - `REMEDY_ENVIRONMENT` (sets `deployment.environment.name`)
+   - `OTEL_RESOURCE_ATTRIBUTES`, for example `deployment.environment.name=prod`
 3. Set the Collector's `LANGFUSE_OTLP_ENDPOINT`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_PROJECT_ID`
    from a Secret. Do not put them in the config file.
 4. Prometheus scrapes the Collector on port 8889; `prometheus/alerts.yaml` is loaded as rules.

@@ -7,7 +7,7 @@ import os
 import shutil
 import threading
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Final
 
@@ -20,7 +20,6 @@ from remedy.config.loader import (
 )
 from remedy.config.models import Mission, Mode, SonarConfig
 from remedy.config.secrets import Secret, read_secret, require_secret
-from remedy.core.models import CommandResult
 from remedy.core.ports import (
     CommandRunner,
     IssueSource,
@@ -31,7 +30,7 @@ from remedy.core.ports import (
 from remedy.core.run import Run, Tools
 from remedy.fixers.command import DeterministicFixer
 from remedy.fixers.llm import LlmFixer
-from remedy.sandbox.local import LocalRunner, prepare
+from remedy.sandbox.local import LocalRunner
 from remedy.sandbox.remote import SidecarRunner
 from remedy.sources.client import SonarClient
 from remedy.sources.mcp import McpSource
@@ -40,8 +39,6 @@ from remedy.telemetry.logging import register_secret
 from remedy.telemetry.otel import setup_telemetry
 from remedy.vcs.auth import TokenProvider
 from remedy.vcs.github import GitHubHost
-from remedy.verify.checks import run_commands
-from remedy.verify.globs import matches_any
 from remedy.verify.policy import DiffPolicy
 from remedy.verify.scanner import SonarScanner
 from remedy.verify.sonar import SonarScanVerifier
@@ -97,8 +94,6 @@ def build_run(
                 source=_source(mission, read),
                 host=host,
                 telemetry=telemetry,
-                matches=matches_any,
-                run_commands=run_commands,
                 make_tools=_tool_factory(run_id, private, scan, telemetry, cancel),
                 narrow=_narrower(loaded, host),
                 cancel=cancel,
@@ -227,34 +222,9 @@ def _runner(
     verify = mission.verify
     if verify.isolation == "sidecar":
         return SidecarRunner(verify.sidecar_socket, cwd=workspace.root)
-    if verify.isolation == "uid":
-        home = work_dir() / f"home-{run_id}"
-        runner = LocalRunner(
-            workspace.root,
-            home,
-            uid=verify.sandbox_uid,
-            env_passthrough=TOOLCHAIN_ENV,
-        )
-        return _OwnedRunner(runner, workspace.root, verify.sandbox_uid)
     return LocalRunner(
         workspace.root, private / "sandbox-home", env_passthrough=TOOLCHAIN_ENV
     )
-
-
-class _OwnedRunner:
-    """Edits and resets leave files owned by root, which the sandbox user could not
-    change, so ownership is handed over before every command."""
-
-    def __init__(self, runner: LocalRunner, root: Path, uid: int) -> None:
-        self._runner = runner
-        self._root = root
-        self._uid = uid
-
-    def run(
-        self, command: str, *, timeout: float, cancel: threading.Event | None = None
-    ) -> CommandResult:
-        prepare(self._root, uid=self._uid)
-        return self._runner.run(command, timeout=timeout, cancel=cancel)
 
 
 def _verifier(
@@ -293,7 +263,7 @@ def _verifier(
         issues_for=issues_for,
         # The tree is untouched when the base is scanned, and it already holds the
         # compiled classes and linter reports that a fresh export would lack.
-        scan_base=lambda: nullcontext(workspace.root),
+        base_tree=workspace.root,
         base_sha=workspace.base_sha,
         run_id=run_id,
     )

@@ -92,23 +92,21 @@ def test_server_rejects_malformed_requests(sidecar: Path) -> None:
     bad = [
         b"not json\n",
         b'["list"]\n',
-        b'{"v":2,"op":"run","command":"true","timeout":1}\n',
-        b'{"v":1,"op":"shell","command":"true","timeout":1}\n',
-        b'{"v":1,"op":"run","command":"true","timeout":1,"extra":1}\n',
-        b'{"v":1,"op":"run","command":"true","timeout":true}\n',
-        b'{"v":1,"op":"run","command":"true","timeout":-1}\n',
-        b'{"v":1,"op":"run","command":"true\\u0000","timeout":1}\n',
-        b'{"v":1,"op":"run","command":"","timeout":1}\n',
+        b'{"command":"true","timeout":1,"extra":1}\n',
+        b'{"command":"true","timeout":true}\n',
+        b'{"command":"true","timeout":-1}\n',
+        b'{"command":"true\\u0000","timeout":1}\n',
+        b'{"command":"","timeout":1}\n',
     ]
     for payload in bad:
         reply = json.loads(_raw(sidecar, payload))
-        assert reply["ok"] is False, payload
+        assert reply["result"] is None and reply["error"], payload
 
 
 def test_server_rejects_oversize_request(sidecar: Path) -> None:
-    payload = b'{"v":1,"op":"run","command":"' + b"a" * (remote.MAX_REQUEST_BYTES + 10)
+    payload = b'{"command":"' + b"a" * (remote.MAX_REQUEST_BYTES + 10)
     reply = json.loads(_raw(sidecar, payload + b'","timeout":1}\n'))
-    assert reply == {"v": 1, "ok": False, "error": "request is too large"}
+    assert reply == {"result": None, "error": "request is too large"}
 
 
 def test_client_refuses_symlink_socket_path(sock_dir: Path) -> None:

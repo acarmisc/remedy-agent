@@ -118,11 +118,6 @@
           "title": "Merged Cooldown Days",
           "type": "integer"
         },
-        "require_sonar_verification": {
-          "default": true,
-          "title": "Require Sonar Verification",
-          "type": "boolean"
-        },
         "retry_after_days": {
           "default": 14,
           "minimum": 0,
@@ -130,8 +125,8 @@
           "type": "integer"
         },
         "status_issue": {
-          "default": false,
-          "description": "Remember failures in a GitHub issue (Issues: write)",
+          "default": true,
+          "description": "Remember failed attempts in one GitHub issue, so that the same issues are not tried every night. Needs Issues: write",
           "title": "Status Issue",
           "type": "boolean"
         }
@@ -423,12 +418,6 @@
           "title": "Git Url",
           "type": "string"
         },
-        "provider": {
-          "const": "github",
-          "default": "github",
-          "title": "Provider",
-          "type": "string"
-        },
         "slug": {
           "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
           "title": "Slug",
@@ -625,7 +614,6 @@
           "description": "Who runs repository commands. `process` lets them read the agent's credentials: local development only",
           "enum": [
             "process",
-            "uid",
             "sidecar"
           ],
           "title": "Isolation",
@@ -639,12 +627,6 @@
           },
           "title": "Reports",
           "type": "array"
-        },
-        "sandbox_uid": {
-          "default": 10002,
-          "minimum": 1000,
-          "title": "Sandbox Uid",
-          "type": "integer"
         },
         "scan_timeout_seconds": {
           "default": 1800,
@@ -727,9 +709,8 @@
         "max_failures": 3,
         "max_open_prs": 3,
         "merged_cooldown_days": 7,
-        "require_sonar_verification": true,
         "retry_after_days": 14,
-        "status_issue": false
+        "status_issue": true
       }
     },
     "fix": {
@@ -813,7 +794,6 @@
         "command_timeout_seconds": 900.0,
         "isolation": "sidecar",
         "reports": [],
-        "sandbox_uid": 10002,
         "scan_timeout_seconds": 1800.0,
         "scanner_properties": {},
         "setup": [],

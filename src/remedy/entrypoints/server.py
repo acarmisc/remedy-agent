@@ -17,6 +17,7 @@ from starlette.routing import Route
 
 from remedy.core.ports import RemedyError
 from remedy.entrypoints.auth import BearerAuth
+from remedy.entrypoints.mcp_server import create_mcp
 from remedy.entrypoints.runs import BusyError, RunManager, UnknownError
 
 _MAX_BODY: Final = 64 * 1024
@@ -63,9 +64,12 @@ def create_app(runs: RunManager, token: str | None) -> Starlette:
             return JSONResponse({"error": str(exc)}, status_code=404)
         return JSONResponse(view.as_dict())
 
+    mcp = create_mcp(runs).streamable_http_app(host="0.0.0.0")  # noqa: S104
+
     @asynccontextmanager
     async def lifespan(_app: Starlette) -> AsyncIterator[None]:
-        yield
+        async with mcp.router.lifespan_context(mcp):
+            yield
         await run_in_threadpool(runs.stop)
 
     return Starlette(
@@ -74,6 +78,7 @@ def create_app(runs: RunManager, token: str | None) -> Starlette:
             Route("/invocations", invoke, methods=["POST"]),
             Route("/runs", invoke, methods=["POST"]),
             Route("/runs/{run_id}", get_run),
+            *mcp.routes,
         ],
         middleware=[Middleware(BearerAuth, token=token, public=("/ping",))],
         lifespan=lifespan,

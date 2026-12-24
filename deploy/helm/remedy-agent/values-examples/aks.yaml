@@ -93,8 +93,3 @@ networkPolicy:
 telemetry:
   otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4318
   environment: aks-dev
-
-janitor:
-  enabled: true
-  schedule: "17 4 * * *"
-  timeZone: Europe/Rome

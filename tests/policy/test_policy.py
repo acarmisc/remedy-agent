@@ -8,21 +8,23 @@ import pytest
 
 from remedy.config.models import FixConfig
 from remedy.core.models import CheckStatus
+from remedy.core.ports import Change
 from remedy.verify.policy import DiffPolicy, parse_diff
 
 
-@dataclass(frozen=True)
-class FakeChange:
-    path: str
-    status: str = "modified"
-    added: int = 1
-    removed: int = 0
-    executable: bool = False
+def FakeChange(
+    path: str,
+    status: str = "modified",
+    added: int = 1,
+    removed: int = 0,
+    executable: bool = False,
+) -> Change:
+    return Change(path, status, added, removed, executable)
 
 
 @dataclass
 class FakeWorkspace:
-    changes_: Sequence[FakeChange]
+    changes_: Sequence[Change]
     diff_text: str
     base: dict[str, bytes] | None = None
 
@@ -40,11 +42,14 @@ class FakeWorkspace:
     def diff(self) -> str:
         return self.diff_text
 
-    def changes(self) -> Sequence[FakeChange]:
+    def changes(self) -> Sequence[Change]:
         return self.changes_
 
     def is_ignored(self, path: str) -> bool:
         return False
+
+    def files(self) -> Sequence[str]:
+        return ()
 
     def read_base(self, path: str) -> bytes | None:
         return (self.base or {}).get(path)
@@ -141,10 +146,6 @@ def test_configured_protected_paths_are_added_and_case_insensitive() -> None:
     assert policy.can_edit("src/x.py") is None
 
 
-def test_group_paths_are_recorded() -> None:
-    assert DiffPolicy(FixConfig(), ["a/b.py"]).group_paths == ("a/b.py",)
-
-
 # Structural checks -----------------------------------------------------------------
 
 
@@ -219,7 +220,7 @@ def test_git_binary_patch_is_denied() -> None:
     assert _check(FakeWorkspace([FakeChange("x.bin")], text))[0] is CheckStatus.FAILED
 
 
-def _counted(*changes: FakeChange) -> FakeWorkspace:
+def _counted(*changes: Change) -> FakeWorkspace:
     text = "".join(_diff(c.path, "@@ -1,1 +1,2 @@\n x\n+y\n") for c in changes)
     return FakeWorkspace(list(changes), text)
 

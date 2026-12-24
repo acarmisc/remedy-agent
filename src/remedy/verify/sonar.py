@@ -12,11 +12,9 @@ from __future__ import annotations
 import logging
 import re
 import time
-from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 from remedy.config.models import SonarConfig, VerifyConfig
 from remedy.core.models import (
@@ -38,6 +36,8 @@ from remedy.verify.tracking import compare_detailed
 
 log = logging.getLogger(__name__)
 
+LEFTOVER_AGE = timedelta(hours=24)
+
 BRANCH_PREFIX = "remedy-verify-"
 _KEY_RE = re.compile(r"[A-Za-z0-9_.-]{4,400}")
 _RUN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
@@ -50,7 +50,6 @@ NOT_COPIED = (
     "links and tags",
 )
 IssuesFor = Callable[[str, str | None], IssueSource]
-ScanBase = Callable[[], AbstractContextManager[Path]]
 
 
 class SonarScanVerifier:
@@ -64,7 +63,7 @@ class SonarScanVerifier:
         verify: VerifyConfig,
         scanner: SonarScanner,
         issues_for: IssuesFor,
-        scan_base: ScanBase,
+        base_tree: Path,
         base_sha: str,
         run_id: str,
     ) -> None:
@@ -79,7 +78,7 @@ class SonarScanVerifier:
         self._verify = verify
         self._scanner = scanner
         self._issues_for = issues_for
-        self._scan_base = scan_base
+        self._base_tree = base_tree
         self._base_sha = base_sha
         self._run_id = run_id
 
@@ -105,8 +104,7 @@ class SonarScanVerifier:
             self._create_temp_project()
         else:
             self._choose_branch()
-        with self._scan_base() as base:
-            self._baseline = self._scan(base, deadline)
+        self._baseline = self._scan(self._base_tree, deadline)
         log.info(
             "sonar baseline ready: strategy=%s issues=%d",
             self._strategy,
@@ -165,7 +163,7 @@ class SonarScanVerifier:
             if self._branch_attempt is not None:
                 self._delete_branch(self._branch_attempt)
         except Exception:
-            log.warning("sonar cleanup failed; a janitor run will remove it")
+            log.warning("sonar cleanup failed; a later run will remove it")
 
     # --- strategy and keys -------------------------------------------------
 
@@ -196,6 +194,12 @@ class SonarScanVerifier:
         self._temp_attempt = key
         self._scan_project = key
         self._scan_branch = None
+        try:
+            remove_leftovers(
+                self._client, self._verify.temp_project_prefix, datetime.now(UTC)
+            )
+        except RemedyError as exc:
+            log.warning("could not remove leftover projects: %s", exc)
         self._client.post(
             "/api/projects/create",
             {
@@ -288,71 +292,21 @@ class SonarScanVerifier:
             )
 
 
-def janitor(
-    client: SonarApi,
-    prefix: str,
-    older_than_hours: float,
-    *,
-    protected_key: str | None = None,
-    now: datetime | None = None,
-) -> list[str]:
-    """Deletes temporary projects with the prefix whose last analysis is older than
-    the limit. A project with no analysis has no age, so it is kept and logged."""
-    if not _PREFIX_RE.fullmatch(prefix):
-        raise ValueError("janitor prefix is invalid")
-    if older_than_hours <= 0:
-        raise ValueError("older_than_hours must be positive")
-    current = now or datetime.now(UTC)
+def remove_leftovers(client: SonarApi, prefix: str, now: datetime) -> list[str]:
+    """Deletes temporary projects that killed runs left behind. The key ends with the
+    run id, which starts with its UTC time, so no administrator search is needed."""
+    query: dict[str, str | int] = {"qualifiers": "TRK", "q": prefix, "ps": 500}
     deleted: list[str] = []
-    for component in _search_projects(client, prefix):
+    for component in client.get("/api/components/search", query).get("components", []):
         key = str(component.get("key", ""))
-        if not key.startswith(prefix) or key == protected_key:
-            log.info("janitor skipped a project outside the prefix")
+        started = re.fullmatch(re.escape(prefix) + r"(\d{8}-\d{6})-[0-9a-f]+", key)
+        if started is None:
             continue
-        when = _analysis_date(component)
-        if when is None:
-            log.info("janitor kept a project without an analysis date")
-            continue
-        if current - when < timedelta(hours=older_than_hours):
-            continue
-        try:
+        age = now - datetime.strptime(started[1] + "Z", "%Y%m%d-%H%M%S%z")
+        if age > LEFTOVER_AGE:
             client.post("/api/projects/delete", {"project": key})
             deleted.append(key)
-        except RemedyError as exc:
-            log.warning(
-                "janitor could not delete a project: status=%s",
-                getattr(exc, "status", None),
-            )
     return deleted
-
-
-def _search_projects(client: SonarApi, prefix: str) -> Iterator[dict[str, Any]]:
-    page = 1
-    while True:
-        data = client.get("/api/projects/search", {"q": prefix, "ps": 500, "p": page})
-        if not isinstance(data, dict):
-            raise RemedyError("project search has an unexpected shape")
-        components = data.get("components")
-        paging = data.get("paging")
-        if not isinstance(components, list) or not isinstance(paging, dict):
-            raise RemedyError("project search has an unexpected shape")
-        for component in components:
-            if isinstance(component, dict):
-                yield component
-        total = paging.get("total")
-        if not isinstance(total, int) or page * 500 >= total or not components:
-            return
-        page += 1
-
-
-def _analysis_date(component: dict[str, Any]) -> datetime | None:
-    value = component.get("lastAnalysisDate")
-    if not isinstance(value, str):
-        return None
-    try:
-        return datetime.strptime(value, "%Y-%m-%dT%H:%M:%S%z")
-    except ValueError:
-        return None
 
 
 def _guard_temp_key(key: str, prefix: str, real_key: str) -> None:

@@ -7,13 +7,14 @@ from pathlib import Path
 
 from remedy.config.models import CommandFixer
 from remedy.core.models import CommandResult, StopReason
+from remedy.core.ports import FixRequest
 from remedy.fixers.command import DeterministicFixer
 from tests.fixers.helpers import (
-    FakeRequest,
     FakeRunner,
     FakeWorkspace,
     make_group,
     make_issue,
+    make_request,
     write_tree,
 )
 
@@ -26,9 +27,9 @@ def _ruff() -> CommandFixer:
     )
 
 
-def _request(tmp_path: Path, *issues: object) -> FakeRequest:
+def _request(tmp_path: Path, *issues: object) -> FixRequest:
     workspace = FakeWorkspace(tmp_path)
-    return FakeRequest(
+    return make_request(
         group=make_group(*issues),  # type: ignore[arg-type]
         workspace=workspace,
         deadline=time.monotonic() + 60,
@@ -141,7 +142,7 @@ def test_expired_deadline_is_time_budget_without_running(tmp_path: Path) -> None
     runner = FakeRunner()
     fixer = DeterministicFixer([_ruff()], runner)
     request = _request(tmp_path, make_issue(path="src/a.py", rule="python:S1481"))
-    request = FakeRequest(
+    request = make_request(
         group=request.group,
         workspace=request.workspace,
         deadline=time.monotonic() - 1,

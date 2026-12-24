@@ -208,16 +208,18 @@ def test_clone_refuses_wrong_host_and_credentials(tmp_path: Path) -> None:
         ).__enter__()
 
 
-def test_export_base_is_pristine_and_removed(
+def test_files_lists_what_git_would_add_and_not_installed_packages(
     tmp_path: Path, remote: tuple[str, str]
 ) -> None:
     url, sha = remote
     with open_clone(tmp_path, url, sha) as ws:
-        (ws.root / "a.txt").write_bytes(b"edited\n")
-        with ws.export_base() as exported:
-            assert (exported / "a.txt").read_bytes() == b"one\ntwo\n"
-            kept = exported
-        assert not kept.exists()
+        (ws.root / ".gitignore").write_text("node_modules/\n")
+        (ws.root / "node_modules" / "x").mkdir(parents=True)
+        (ws.root / "node_modules" / "x" / "index.js").write_text("x")
+        (ws.root / "new.ts").write_text("x")
+        files = ws.files()
+        assert {"a.txt", "new.ts"} <= set(files)
+        assert not [f for f in files if "node_modules" in f]
 
 
 def test_private_directory_is_removed_and_mode_0700(

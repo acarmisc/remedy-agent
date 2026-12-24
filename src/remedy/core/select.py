@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 
 from remedy.config.models import GroupConfig, Mission, RuleFilter
+from remedy.core.globs import matches_any
 from remedy.core.models import (
     SEVERITY_ORDER,
     Attempt,
@@ -17,8 +18,6 @@ from remedy.core.models import (
     PullRequestState,
     SkippedIssue,
 )
-
-GlobMatch = Callable[[str, Iterable[str]], bool]
 
 
 def fingerprint(issue: Issue) -> str:
@@ -69,12 +68,11 @@ def select(
     issues: Sequence[Issue],
     mission: Mission,
     known: dict[str, str],
-    matches: GlobMatch,
 ) -> tuple[list[Issue], list[SkippedIssue]]:
     selected: list[Issue] = []
     skipped: list[SkippedIssue] = []
     for issue in sorted(issues, key=_priority):
-        reason = _skip_reason(issue, mission, known, matches)
+        reason = _skip_reason(issue, mission, known)
         if reason is None and len(selected) >= mission.select.max_issues_per_run:
             reason = "over max_issues_per_run"
         if reason is None:
@@ -98,15 +96,13 @@ def _priority(issue: Issue) -> tuple[int, str, str, int, str]:
     )
 
 
-def _skip_reason(
-    issue: Issue, mission: Mission, known: dict[str, str], matches: GlobMatch
-) -> str | None:
+def _skip_reason(issue: Issue, mission: Mission, known: dict[str, str]) -> str | None:
     config = mission.select
     if issue.severity not in config.severities:
         return "severity not selected"
     if not rule_allowed(issue.rule, config.rules):
         return "rule not allowed"
-    if not matches(issue.path, config.paths.allow) or matches(
+    if not matches_any(issue.path, config.paths.allow) or matches_any(
         issue.path, config.paths.deny
     ):
         return "path not allowed"

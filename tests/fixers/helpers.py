@@ -19,6 +19,7 @@ from strands.types.content import Messages
 from strands.types.tools import ToolSpec
 
 from remedy.core.models import CommandResult, Issue, IssueGroup, RuleInfo, Severity
+from remedy.core.ports import FixRequest, Workspace
 
 
 @dataclass(frozen=True)
@@ -183,6 +184,15 @@ class ScriptedModel(Model):
             yield event
 
 
+def tree_files(root: Path) -> list[str]:
+    """Links included, as git lists them."""
+    return sorted(
+        p.relative_to(root).as_posix()
+        for p in root.rglob("*")
+        if (p.is_symlink() or p.is_file()) and ".git" not in p.parts
+    )
+
+
 @dataclass
 class FakeWorkspace:
     root: Path
@@ -207,21 +217,29 @@ class FakeWorkspace:
     def is_ignored(self, path: str) -> bool:
         return False
 
+    def files(self) -> Sequence[str]:
+        return tree_files(self.root)
+
     def read_base(self, path: str) -> bytes | None:
         return None
 
 
-@dataclass
-class FakeRequest:
-    group: IssueGroup
-    workspace: FakeWorkspace
-    rules: Sequence[RuleInfo] = ()
-    attempt: int = 1
-    feedback: str = ""
-    previous_diff: str = ""
-    max_tokens: int = 100_000
-    deadline: float = field(default_factory=lambda: time.monotonic() + 60)
-    cancel: threading.Event = field(default_factory=threading.Event)
+def make_request(
+    *, group: IssueGroup, workspace: Workspace, **changes: Any
+) -> FixRequest:
+    values: dict[str, Any] = {
+        "group": group,
+        "rules": (),
+        "workspace": workspace,
+        "attempt": 1,
+        "feedback": "",
+        "previous_diff": "",
+        "model_id": None,
+        "max_tokens": 100_000,
+        "deadline": time.monotonic() + 60,
+        "cancel": threading.Event(),
+    }
+    return FixRequest(**(values | changes))
 
 
 @dataclass

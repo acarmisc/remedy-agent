@@ -13,7 +13,7 @@ import re
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Final
 
@@ -25,8 +25,9 @@ from strands.hooks import (
     HookRegistry,
 )
 
+from remedy.core.globs import matches as glob_matches
 from remedy.core.ports import CommandRunner
-from remedy.fixers._fs import FsError, Root, glob_regex, validate_relpath
+from remedy.fixers._fs import FsError, Root, check_glob, validate_relpath
 from remedy.fixers.untrusted import wrap_untrusted
 
 TOOL_NAMES: Final = (
@@ -64,6 +65,8 @@ class ToolState:
     runner: CommandRunner
     checks: Mapping[str, str]
     can_edit: Callable[[str], str | None]
+    files: Callable[[], Iterable[str]]
+    """What git tracks or would add. Installed packages would drown the search."""
     stop: threading.Event
     check_timeout: float = DEFAULT_CHECK_TIMEOUT
     search_timeout: float = DEFAULT_SEARCH_TIMEOUT
@@ -85,12 +88,12 @@ def build_tools(state: ToolState) -> list[Any]:
         Args:
             glob: Glob relative to the repository root, for example "src/**/*.py".
         """
-        pattern = glob_regex(glob)
+        pattern = check_glob(glob)
         found: list[str] = []
-        for scanned, rel in enumerate(state.root.iter_files(), start=1):
+        for scanned, rel in enumerate(state.files(), start=1):
             if scanned > MAX_SCAN_FILES:
                 break
-            if pattern.match(rel):
+            if glob_matches(rel, pattern):
                 found.append(rel)
                 if len(found) > MAX_LIST_ENTRIES:
                     break
@@ -257,8 +260,15 @@ def _search(state: ToolState, regex: str, glob: str) -> tuple[list[list[Any]], b
         re.compile(regex)
     except re.error as exc:
         raise FsError(f"invalid regex: {exc}") from None
-    glob_regex(glob)
-    request = json.dumps({"root": str(state.root.path), "regex": regex, "glob": glob})
+    check_glob(glob)
+    request = json.dumps(
+        {
+            "root": str(state.root.path),
+            "regex": regex,
+            "glob": glob,
+            "files": list(state.files()),
+        }
+    )
     try:
         done = subprocess.run(
             [state.search_python, "-I", "-m", "remedy.fixers._search_worker"],

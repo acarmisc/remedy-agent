@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from remedy.fixers._fs import MAX_FILE_BYTES, FsError, Root, glob_regex
+from remedy.fixers._fs import MAX_FILE_BYTES, FsError, Root, check_glob
 from remedy.fixers.tools import ToolState, build_tools
-from tests.fixers.helpers import FakeRunner, write_tree
+from tests.fixers.helpers import FakeRunner, tree_files, write_tree
 
 
 @pytest.fixture
@@ -39,6 +39,7 @@ def _tools(
         runner=FakeRunner(),
         checks={},
         can_edit=can_edit,
+        files=lambda: tree_files(root),
         stop=threading.Event(),
     )
     return {fn.tool_name: fn for fn in build_tools(state)}
@@ -73,16 +74,13 @@ def test_directory_symlink_is_not_followed(workspace: Path, outside: Path) -> No
     assert not (outside / "new.txt").exists()
 
 
-def test_symlinks_are_absent_from_listing_and_search(
-    workspace: Path, outside: Path
-) -> None:
+def test_search_never_reads_through_a_link(workspace: Path, outside: Path) -> None:
     write_tree(workspace, {"src/a.py": b"needle = 1\n"})
     os.symlink(outside, workspace / "escape")
     os.symlink(outside / "secret.txt", workspace / "src" / "leak.txt")
     tools = _tools(workspace)
     listing = _run(tools["list_files"], glob="**/*")
     assert "src/a.py" in listing
-    assert "escape" not in listing and "leak" not in listing
     found = _run(tools["search"], regex="TOP SECRET", glob="**/*")
     assert "(no matches)" in found
 
@@ -109,7 +107,6 @@ def test_directory_swapped_for_symlink_after_listing_is_refused(
     (workspace / "d").mkdir()
     (workspace / "d" / "f.txt").write_text("ok\n", encoding="utf-8")
     root = Root(workspace)
-    assert "d/f.txt" in list(root.iter_files())
     (workspace / "d" / "f.txt").unlink()
     (workspace / "d").rmdir()
     os.symlink(outside, workspace / "d")
@@ -292,16 +289,6 @@ def test_failed_write_leaves_no_temporary_file(workspace: Path) -> None:
 # --- glob -------------------------------------------------------------------
 
 
-def test_glob_translation_matches_expected_paths() -> None:
-    pattern = glob_regex("src/**/*.py")
-    assert pattern.match("src/a.py")
-    assert pattern.match("src/x/y/z.py")
-    assert not pattern.match("src/a.txt")
-    assert not pattern.match("other/a.py")
-    assert glob_regex("*.md").match("README.md")
-    assert not glob_regex("*.md").match("docs/README.md")
-
-
 def test_glob_is_bounded() -> None:
     with pytest.raises(FsError):
-        glob_regex("*" * 500)
+        check_glob("*" * 500)

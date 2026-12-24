@@ -88,7 +88,7 @@ def test_grace_period_and_deadline_fit_the_run_budget(example: Path) -> None:
     for name, spec in _pod_specs(_render(example)):
         assert spec["terminationGracePeriodSeconds"] == 120, name
     for doc in _render(example):
-        if doc.get("kind") == "CronJob" and "janitor" not in doc["metadata"]["name"]:
+        if doc.get("kind") == "CronJob":
             assert doc["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] >= 5460
 
 

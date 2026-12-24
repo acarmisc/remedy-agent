@@ -45,17 +45,9 @@ from opentelemetry.trace import Link, Status, StatusCode
 from remedy.core.models import Usage
 from remedy.telemetry.scrub import GROUP_BAGGAGE, PolicyProcessor
 from remedy.telemetry.vocab import (
-    ISSUE_OUTCOMES,
     METRICS,
     MISSION_LABEL,
-    OTHER,
-    PR_STATES,
-    STAGES,
-    STOP_REASONS,
-    BoundedLabel,
     MetricSpec,
-    RunStatus,
-    closed,
 )
 
 SERVICE_NAME = "remedy-agent"
@@ -140,7 +132,6 @@ class OtelTelemetry:
         self._run_id = run_id
         self._capture_content = capture_content
         self._run_link: trace.SpanContext | None = None
-        self._models = BoundedLabel()
         self._i = _Instruments.create(meter_provider.get_meter(METRIC_METER))
 
     # --- spans -------------------------------------------------------------
@@ -192,29 +183,19 @@ class OtelTelemetry:
         return {MISSION_LABEL: self._mission, **labels}
 
     def issues(self, outcome: str, count: int = 1) -> None:
-        self._i.issues.add(count, self._labels(outcome=closed(outcome, ISSUE_OUTCOMES)))
+        self._i.issues.add(count, self._labels(outcome=outcome))
 
     def pull_request_opened(self) -> None:
         self._i.prs_opened.add(1, self._labels())
 
     def pull_request_totals(self, totals: Mapping[str, int]) -> None:
-        by_state = dict.fromkeys(sorted(PR_STATES), 0)
         for state, value in totals.items():
-            key = closed(state, PR_STATES)
-            if key == OTHER:
-                _log.warning("unknown pull request state counted as other")
-            by_state[key] = by_state.get(key, 0) + int(value)
-        gauge = self._i.prs
-        for state, value in by_state.items():
-            if state == OTHER and value == 0:
-                continue
-            gauge.set(value, self._labels(state=state))
+            self._i.prs.set(value, self._labels(state=state))
 
     def stopped(self, reason: str) -> None:
-        self._i.stops.add(1, self._labels(reason=closed(reason, STOP_REASONS)))
+        self._i.stops.add(1, self._labels(reason=reason))
 
     def usage(self, model: str, usage: Usage) -> None:
-        label = self._models(model)
         tokens = self._i.tokens
         for kind, value in (
             ("input", usage.input_tokens),
@@ -222,14 +203,14 @@ class OtelTelemetry:
             ("cache_read", usage.cache_read_tokens),
             ("cache_write", usage.cache_write_tokens),
         ):
-            tokens.add(value, self._labels(model=label, kind=kind))
-        self._i.cost.add(usage.cost_usd, self._labels(model=label))
+            tokens.add(value, self._labels(model=model, kind=kind))
+        self._i.cost.add(usage.cost_usd, self._labels(model=model))
 
     def verification(self, stage: str, seconds: float) -> None:
-        self._i.verification.record(seconds, self._labels(stage=closed(stage, STAGES)))
+        self._i.verification.record(seconds, self._labels(stage=stage))
 
     def run_finished(self, ok: bool, seconds: float) -> None:
-        status = RunStatus.OK if ok else RunStatus.FAILED
+        status = "ok" if ok else "failed"
         self._i.runs.add(1, self._labels(status=status))
         self._i.run_duration.record(seconds, self._labels())
         if ok:
@@ -255,9 +236,6 @@ def _resource(service_version: str) -> Resource:
         {
             "service.name": os.environ.get("OTEL_SERVICE_NAME") or SERVICE_NAME,
             "service.version": service_version,
-            "deployment.environment.name": os.environ.get(
-                "REMEDY_ENVIRONMENT", "local"
-            ),
         }
     )
 
@@ -376,21 +354,3 @@ def setup_telemetry(
 
 def _env_set(*names: str) -> bool:
     return any(os.environ.get(n, "").strip() for n in names)
-
-
-def build_for_tests(
-    *,
-    span_exporter: SpanExporter | None,
-    metric_exporter: MetricExporter | None,
-    mission: str = "test",
-    run_id: str = "run-test",
-    capture_content: bool = False,
-) -> OtelTelemetry:
-    return _build(
-        service_version="0.0.0-test",
-        mission=mission,
-        run_id=run_id,
-        capture_content=capture_content,
-        span_exporter=span_exporter,
-        metric_exporter=metric_exporter,
-    )

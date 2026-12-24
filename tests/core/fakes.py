@@ -81,13 +81,8 @@ class Source:
         return RuleInfo(key=key, name="Unused variables")
 
 
-@dataclass
-class FakeChange:
-    path: str
-    status: str = "modified"
-    added: int = 1
-    removed: int = 1
-    executable: bool = False
+def change(path: str) -> Change:
+    return Change(path, "modified", added=1, removed=1, executable=False)
 
 
 class Tree:
@@ -104,10 +99,17 @@ class Tree:
         return self.content
 
     def changes(self) -> Sequence[Change]:
-        return [FakeChange("app/core/m1.py")] if self.content else []
+        return [change("app/core/m1.py")] if self.content else []
 
     def is_ignored(self, path: str) -> bool:
         return False
+
+    def files(self) -> Sequence[str]:
+        return sorted(
+            p.relative_to(self.root).as_posix()
+            for p in Path(self.root).rglob("*")
+            if p.is_file()
+        )
 
     def read_base(self, path: str) -> bytes | None:
         return None

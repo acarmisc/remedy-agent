@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import BinaryIO, Final
 from urllib.parse import urlsplit
 
+from remedy.core.ports import Change
 from remedy.vcs.errors import VcsError
 
 log = logging.getLogger("remedy.vcs")
@@ -83,15 +84,6 @@ _GIT_CONFIG: Final = (
 
 
 @dataclass(frozen=True)
-class GitChange:
-    path: str
-    status: str
-    added: int
-    removed: int
-    executable: bool
-
-
-@dataclass(frozen=True)
 class CommitFile:
     path: str
     mode: str
@@ -100,7 +92,7 @@ class CommitFile:
 
 @dataclass(frozen=True)
 class CommitPlan:
-    changes: tuple[GitChange, ...]
+    changes: tuple[Change, ...]
     files: tuple[CommitFile, ...]
     diff: str
 
@@ -555,7 +547,7 @@ class GitWorkspace:
         )
         return raw.decode("utf-8", errors="replace")
 
-    def changes(self) -> tuple[GitChange, ...]:
+    def changes(self) -> tuple[Change, ...]:
         return self._changes(self._scan())
 
     def plan(self) -> CommitPlan:
@@ -567,6 +559,10 @@ class GitWorkspace:
             else:
                 files.append(CommitFile(path, update.mode, update.data))
         return CommitPlan(self._changes(scan), tuple(files), self._diff(scan))
+
+    def files(self) -> Sequence[str]:
+        new = [p for p in self._list_untracked() if not p.endswith("/")]
+        return sorted({*self._base, *new})
 
     def read_base(self, path: str) -> bytes | None:
         entry = self._base.get(path)
@@ -586,17 +582,6 @@ class GitWorkspace:
             accept=(0, 1),
         )
         return found != b""
-
-    @contextmanager
-    def export_base(self) -> Iterator[Path]:
-        """The base commit written to a fresh private directory, removed on exit."""
-        dest = Path(tempfile.mkdtemp(prefix="base-", dir=self._private))
-        try:
-            entries = [(p, m, s) for p, (m, s) in sorted(self._base.items())]
-            _materialize(self._git, entries, dest)
-            yield dest
-        finally:
-            _remove_tree(dest)
 
     def _scan(self) -> _Scan:
         objects = self._git.git_dir / "objects"
@@ -651,7 +636,7 @@ class GitWorkspace:
             index=index,
         )
 
-    def _changes(self, scan: _Scan) -> tuple[GitChange, ...]:
+    def _changes(self, scan: _Scan) -> tuple[Change, ...]:
         raw = self._git.run(
             "diff",
             "--cached",
@@ -685,7 +670,7 @@ class GitWorkspace:
                 int(raw_removed) if raw_removed != b"-" else 0,
             )
         tokens = raw.split(b"\0")
-        changes: list[GitChange] = []
+        changes: list[Change] = []
         i = 0
         while i + 1 < len(tokens):
             meta = tokens[i]
@@ -707,7 +692,7 @@ class GitWorkspace:
             else:
                 status = "modified"
             changes.append(
-                GitChange(
+                Change(
                     path=path,
                     status=status,
                     added=added,

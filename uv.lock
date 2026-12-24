@@ -1599,6 +1599,7 @@ source = { editable = "." }
 dependencies = [
     { name = "boto3" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "mcp" },
     { name = "opentelemetry-api" },
     { name = "opentelemetry-exporter-otlp-proto-http" },
@@ -1628,6 +1629,7 @@ dev = [
 requires-dist = [
     { name = "boto3", specifier = ">=1.40" },
     { name = "httpx", specifier = ">=0.27" },
+    { name = "httpx2" },
     { name = "mcp", specifier = ">=2.3,<3" },
     { name = "opentelemetry-api", specifier = ">=1.27" },
     { name = "opentelemetry-exporter-otlp-proto-http", specifier = ">=1.27" },

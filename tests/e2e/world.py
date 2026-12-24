@@ -88,6 +88,7 @@ class World:
         self.pulls: list[dict[str, Json]] = []
         self.projects: dict[str, list[dict[str, Json]]] = {"demo": []}
         self.deleted: list[str] = []
+        self.issues: list[dict[str, Json]] = []
         self.refuse_pulls = False
         self.llm_requests: list[dict[str, Json]] = []
         self.reply: Callable[[dict[str, Json], int], dict[str, Json]] = _no_reply
@@ -139,6 +140,9 @@ class World:
 
             def do_GET(self) -> None:
                 world._dispatch(self, b"")
+
+            def do_PATCH(self) -> None:
+                self.do_POST()
 
             def do_POST(self) -> None:
                 size = int(self.headers.get("content-length", 0))
@@ -240,6 +244,9 @@ class World:
             assert form["visibility"] == "private"
             self.projects[form["project"]] = []
             return 200, {}
+        if path == "/api/components/search":
+            found = [{"key": k} for k in self.projects if k != "demo"]
+            return 200, {"components": found}
         if path == "/api/projects/delete":
             del self.projects[form["project"]]
             self.deleted.append(form["project"])
@@ -356,6 +363,15 @@ class World:
             }
             self.pulls.append(pull)
             return 201, pull
+        if path == f"{repo}/issues":
+            if method == "GET":
+                return 200, self.issues
+            author = {"login": "remedy-bot"}
+            self.issues.append({"number": 900, "state": "open", "user": author, **data})
+            return 201, {}
+        if path == f"{repo}/issues/900":
+            self.issues[0].update(data)
+            return 200, {}
         if re.fullmatch(rf"{repo}/issues/\d+/labels", path):
             return 200, []
         return 404, {"message": f"no route {method} {path}"}

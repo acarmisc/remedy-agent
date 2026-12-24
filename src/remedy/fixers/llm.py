@@ -107,11 +107,12 @@ class LlmFixer:
             return StopReason.TIME_BUDGET, "deadline passed before the attempt started"
         if request.max_tokens < 1:
             return StopReason.TOKEN_BUDGET, "no token budget left for this group"
-        record.model_id = self._model_id(request.attempt)
+        record.model_id = request.model_id or self._model.default
         stop_event = threading.Event()
         root = Root(Path(request.workspace.root))
         state = ToolState(
             root=root,
+            files=request.workspace.files,
             runner=self._runner,
             checks=self._checks,
             can_edit=self._can_edit,
@@ -159,11 +160,6 @@ class LlmFixer:
             # pull request renders it inert.
             summary = _final_text(result.message) or summary
         return stop, summary
-
-    def _model_id(self, attempt: int) -> str:
-        if attempt > 1 and self._model.escalation is not None:
-            return self._model.escalation
-        return self._model.default
 
     def _engine(self) -> Engine:
         return self._model.engine

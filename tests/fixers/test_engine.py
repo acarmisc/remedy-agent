@@ -14,7 +14,7 @@ from remedy.fixers.engine import allowed_tool_names, build_agent
 from remedy.fixers.prompt import system_prompt
 from remedy.fixers.sandbox import DenySandbox, SandboxDenied
 from remedy.fixers.tools import TOOL_NAMES, ToolGuard, ToolState, build_tools
-from tests.fixers.helpers import FakeRunner, ScriptedModel
+from tests.fixers.helpers import FakeRunner, ScriptedModel, tree_files
 
 ENGINES = ["harness", "sdk"]
 
@@ -32,6 +32,7 @@ def _agent(engine: str, tmp_path: Path) -> object:
         runner=FakeRunner(),
         checks={"test": "pytest"},
         can_edit=lambda rel: None,
+        files=lambda: tree_files(tmp_path),
         stop=threading.Event(),
     )
     return build_agent(
@@ -76,6 +77,7 @@ def test_mismatched_tool_set_is_refused(engine: str, tmp_path: Path) -> None:
         runner=FakeRunner(),
         checks={},
         can_edit=lambda rel: None,
+        files=lambda: tree_files(tmp_path),
         stop=threading.Event(),
     )
     tools = build_tools(state)[:-1]  # decline is missing

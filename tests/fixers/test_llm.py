@@ -15,10 +15,9 @@ import pytest
 from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
 from remedy.config.secrets import Secret
 from remedy.core.models import CommandResult, StopReason
-from remedy.core.ports import RemedyError
+from remedy.core.ports import FixRequest, RemedyError
 from remedy.fixers.llm import LlmFixer, _Record, _usage
 from tests.fixers.helpers import (
-    FakeRequest,
     FakeRunner,
     FakeWorkspace,
     ScriptedModel,
@@ -26,6 +25,7 @@ from tests.fixers.helpers import (
     call,
     make_group,
     make_issue,
+    make_request,
     make_rule,
     say,
     write_tree,
@@ -86,14 +86,14 @@ class Harness:
             model_factory=factory or default_factory,
         )
 
-    def request(self, **overrides: Any) -> FakeRequest:
+    def request(self, **overrides: Any) -> FixRequest:
         values: dict[str, Any] = {
             "group": make_group(make_issue()),
             "workspace": FakeWorkspace(self.root),
             "rules": [make_rule()],
         }
         values.update(overrides)
-        return FakeRequest(**values)
+        return make_request(**values)
 
 
 def _write_source(root: Path) -> None:
@@ -366,11 +366,11 @@ def test_long_error_text_is_cut(tmp_path: Path) -> None:
     assert len(result.summary) <= len("RuntimeError: ") + 160
 
 
-def test_second_attempt_uses_the_escalation_model(tmp_path: Path) -> None:
+def test_the_run_decides_which_model_an_attempt_uses(tmp_path: Path) -> None:
     h = Harness(tmp_path, "sdk", [say("ok")])
     _write_source(h.root)
     h.fixer.fix(h.request(attempt=1))
-    h.fixer.fix(h.request(attempt=2))
+    h.fixer.fix(h.request(attempt=2, model_id="m-esc"))
     assert h.model_ids == ["m-default", "m-esc"]
 
 

@@ -1,4 +1,4 @@
-# Serve and MCP enabled, both behind API_TOKEN. Only for clusters where the ingress
+# HTTP API and MCP (at /mcp), both behind API_TOKEN. Only for clusters where the ingress
 # namespace is trusted; the token is the only authentication.
 image:
   repository: change-registry.example.com/remedy-agent
@@ -7,8 +7,6 @@ secrets:
   existingSecret: remedy-agent-secrets
   keys: [API_TOKEN, SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_TOKEN, LLM_API_KEY]
 serve:
-  enabled: true
-mcp:
   enabled: true
 networkPolicy:
   enabled: true

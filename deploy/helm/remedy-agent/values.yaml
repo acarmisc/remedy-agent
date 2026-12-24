@@ -107,7 +107,7 @@ networkPolicy:
   egress: []
   # - cidr: 10.20.0.0/16
   #   ports: [{port: 443, protocol: TCP}]
-  # Namespaces that may call serve and mcp when those are enabled.
+  # Namespaces that may call serve when it is enabled.
   ingressFromNamespaces: []
 
 # CiliumNetworkPolicy with FQDN rules. Requires Cilium. Enable it instead of CIDR egress.
@@ -122,20 +122,9 @@ telemetry:
   otlpEndpoint: ""
   environment: ""
 
-janitor:
-  # Runs `remedy janitor --mission NAME` for every mission, on its own schedule.
-  enabled: false
-  schedule: "17 4 * * *"
-  timeZone: Etc/UTC
-
 serve:
-  # HTTP API (POST /invocations, GET /ping, GET /runs/{id}). Needs API_TOKEN in secrets.keys.
+  # HTTP API (POST /invocations, GET /ping, GET /runs/{id}) and MCP at /mcp. Needs API_TOKEN in secrets.keys.
   # One replica only: run state lives in an emptyDir of each pod.
   enabled: false
   port: 8080
   replicas: 1
-
-mcp:
-  # MCP over streamable HTTP. Needs API_TOKEN in secrets.keys.
-  enabled: false
-  port: 8081

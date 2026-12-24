@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from remedy.verify.globs import matches, matches_any
+from remedy.core.globs import matches, matches_any
 
 
 @pytest.mark.parametrize(

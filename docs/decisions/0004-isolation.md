@@ -1,12 +1,12 @@
 # Repository code never runs next to credentials
 
-A build runs whatever the repository says. So three modes:
+A build runs whatever the repository says. So commands go to a workspace server that has no
+secrets, no private state and its own uid, over a Unix socket.
 
-| `verify.isolation` | Who runs commands | Use |
-|---|---|---|
-| `sidecar` | A second container with no secrets, no private state and another uid | Kubernetes. The chart accepts nothing else |
-| `uid` | An unprivileged user in the same container | AgentCore, with the `agentcore` image |
-| `process` | The agent's own user | Local development only. Never the default |
+- On Kubernetes it is a second container. The chart accepts nothing else.
+- On AgentCore, which runs one container, an entry script starts it as a second user.
+- `verify.isolation: process` runs commands as the agent itself. It is for local development only and
+  never the default.
 
 Related choices:
 

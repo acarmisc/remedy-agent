@@ -9,8 +9,8 @@ Mission configs must keep verify.isolation: sidecar. The chart refuses to render
 Trigger one run now:
   kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "remedy.fullname" . }}-<mission> manual-1
 
-{{- if or .Values.serve.enabled .Values.mcp.enabled }}
-Serve and MCP are ClusterIP only. Reach them with: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "remedy.fullname" . }} 8080
+{{- if .Values.serve.enabled }}
+Serve (HTTP, and MCP at /mcp) is ClusterIP only. Reach it with: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "remedy.fullname" . }} 8080
 Every call needs the API_TOKEN bearer token. Without network policy ingress, nothing outside the pod can connect.
 {{- end }}
 

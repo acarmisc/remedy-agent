@@ -98,11 +98,3 @@ def compare_detailed(
         introduced=introduced,
         unprovable=tuple(unprovable),
     )
-
-
-def compare(
-    target: Sequence[Issue], before: Sequence[Issue], after: Sequence[Issue]
-) -> tuple[tuple[Issue, ...], tuple[Issue, ...], tuple[Issue, ...]]:
-    """(resolved, remaining, introduced). See compare_detailed for the reasons."""
-    result = compare_detailed(target, before, after)
-    return result.resolved, result.remaining, result.introduced

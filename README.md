@@ -17,11 +17,11 @@ Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
    files with a small set of tools.
 4. Checks the diff against a policy, then builds, tests and scans again. The issue must be gone and
    no new one may appear. On failure the model gets the reason, for up to three attempts.
-5. Opens a draft pull request through the GitHub API with evidence and trace ids. Issues that already
+5. Opens a draft pull request through the GitHub API with evidence and the run id. Issues that already
    have a pull request are skipped, and failed ones wait before a retry.
 
 The model only edits files. Selection, verification, git and GitHub are ordinary code. Repository
-code runs in a sidecar that holds no credentials.
+code runs as another user that holds no credentials.
 
 ## Try it
 
@@ -40,7 +40,7 @@ Report mode lists what would be done and changes nothing. For `mode: propose` al
 |---|---|
 | `SONAR_TOKEN` | Browse and See Source Code on the project |
 | `SONAR_SCAN_TOKEN` | Community Build: Create Projects, Execute Analysis and Administer Quality Profiles, to scan in a temporary private project. Developer Edition and higher: Execute Analysis on the project |
-| `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_KEY` | Contents and Pull requests: write. Issues: write for labels and the status issue |
+| `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_KEY` | Contents and Pull requests: write. Issues: write, for labels and for the one issue that remembers failed attempts (`delivery.status_issue`) |
 | `LLM_API_KEY` | Your gateway |
 | `API_TOKEN` | Protects `serve` and `mcp` |
 
@@ -62,8 +62,9 @@ remedy config explain --mission NAME --missions-dir DIR   # each value and where
 
 - **Kubernetes and AKS:** [Helm chart](deploy/helm/remedy-agent/README.md)
 - **Bedrock AgentCore:** [CloudFormation template](deploy/agentcore/README.md)
-- **HTTP:** `remedy serve`. `POST /invocations` with `{"mission": "NAME"}`, then `GET /runs/{id}`
-- **MCP:** `remedy mcp`, over stdio or HTTP, to list missions, start runs and read results
+- **HTTP and MCP:** `remedy serve`. `POST /invocations` with `{"mission": "NAME"}`, then
+  `GET /runs/{id}`. MCP clients connect to `/mcp` to list missions, start runs and read results
+- **MCP on your machine:** `remedy mcp`, over stdio
 
 The agent can also read issues through Sonar's own MCP server with `sonar.source: mcp`. Verification
 uses the Web API in both cases.

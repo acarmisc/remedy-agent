@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from remedy.sources.client import SonarClient
 from remedy.sources.mcp import McpError, McpSource
 from remedy.sources.web_api import WebApiSource
 from remedy.verify.scanner import _read_task_id
-from remedy.verify.tracking import compare
+from remedy.verify.tracking import compare_detailed
 
 COUNTS = {"BLOCKER": 4000, "HIGH": 4000, "MEDIUM": 4000, "LOW": 4000, "INFO": 0}
 SONAR = SonarConfig(url="https://sonar", project="p")
@@ -38,6 +39,13 @@ def _search(request: httpx.Request) -> httpx.Response:
     ]
     body = {"paging": {"total": len(keys)}, "issues": issues}
     return httpx.Response(200, json=body)
+
+
+def compare(
+    target: Sequence[Issue], before: Sequence[Issue], after: Sequence[Issue]
+) -> tuple[tuple[Issue, ...], tuple[Issue, ...], tuple[Issue, ...]]:
+    r = compare_detailed(target, before, after)
+    return r.resolved, r.remaining, r.introduced
 
 
 @pytest.mark.parametrize(("unfiltered", "expected"), [(False, 12_000), (True, 16_000)])

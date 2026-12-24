@@ -8,7 +8,6 @@ sonar:
   timeout_seconds: 30
 
 repo:
-  provider: github
   api_url: https://api.github.com   # https://HOST/api/v3 for GitHub Enterprise Server
   git_url: https://github.com
   base: main
@@ -33,7 +32,7 @@ verify:
   sonar: auto
   command_timeout_seconds: 900
   scan_timeout_seconds: 1800
-  isolation: sidecar     # uid on AgentCore; process only for local development
+  isolation: sidecar     # process only for local development
 
 budget:
   tokens_per_group: 400000
@@ -49,7 +48,6 @@ delivery:
   merged_cooldown_days: 7
   retry_after_days: 14
   max_failures: 3
-  require_sonar_verification: true
 
 model:
   provider: litellm

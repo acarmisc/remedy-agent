@@ -62,7 +62,6 @@ READ_CHUNK = 64 * 1024
 EXIT_TIMEOUT = 124
 EXIT_CANCELLED = 130
 EXIT_GRACE_SECONDS = 1.0
-SANDBOX_UID = 10002
 DEFAULT_NPROC = 4096
 DEFAULT_FSIZE = 4 * 1024**3
 
@@ -79,19 +78,11 @@ _SECRET_WORDS = (
 _NAME = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 PR_SET_CHILD_SUBREAPER = 36
-PR_SET_NO_NEW_PRIVS = 38
 _LIBC: ctypes.CDLL | None = (
     ctypes.CDLL(None, use_errno=True) if sys.platform.startswith("linux") else None
 )
 
 _ONE_AT_A_TIME = threading.Lock()
-
-
-def _require_root() -> None:
-    if os.geteuid() != 0:
-        raise RemedyError(
-            "uid isolation needs root: run as root or set verify.isolation to process"
-        )
 
 
 def _set_subreaper() -> None:
@@ -218,34 +209,15 @@ def _kill_tree(root_pid: int, run_marker: str, before: frozenset[int]) -> bool:
     return not _victims(root_pid, run_marker, before)
 
 
-def _child_limits(
-    nproc: int | None, fsize: int | None, no_new_privs: bool
-) -> Callable[[], None]:
+def _child_limits(nproc: int | None, fsize: int | None) -> Callable[[], None]:
     def setup() -> None:
         resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
         if fsize is not None:
             _cap_limit(resource.RLIMIT_FSIZE, fsize)
         if nproc is not None:
             _cap_limit(resource.RLIMIT_NPROC, nproc)
-        if (
-            no_new_privs
-            and _LIBC is not None
-            and _LIBC.prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0
-        ):
-            raise RemedyError("prctl(NO_NEW_PRIVS) failed")
 
     return setup
-
-
-def prepare(root: Path, *, uid: int = SANDBOX_UID, gid: int | None = None) -> None:
-    """Give the workspace to the sandbox user before `uid` isolation runs commands.
-    Symlinks are re-owned, never followed."""
-    _require_root()
-    group = uid if gid is None else gid
-    os.lchown(root, uid, group)
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        for name in (*dirnames, *filenames):
-            os.lchown(os.path.join(dirpath, name), uid, group)
 
 
 class LocalRunner:
@@ -257,7 +229,6 @@ class LocalRunner:
         root: Path,
         home: Path,
         *,
-        uid: int | None = None,
         env_passthrough: Iterable[str] = (),
         nproc: int | None = None,
         fsize: int | None = DEFAULT_FSIZE,
@@ -270,19 +241,11 @@ class LocalRunner:
         self._home = home
         self._tmp = home / "tmp"
         self._passthrough = tuple(self._check_passthrough(env_passthrough))
-        self._uid = uid
-        if uid is not None:
-            _require_root()
-            if uid == 0:
-                raise RemedyError("sandbox uid must not be 0")
-            nproc = DEFAULT_NPROC if nproc is None else nproc
         for directory in (home, self._tmp):
             directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-            if uid is not None:
-                os.chown(directory, uid, uid)
         self._nproc = nproc
         self._fsize = fsize
-        self._setup = _child_limits(nproc, fsize, no_new_privs=uid is not None)
+        self._setup = _child_limits(nproc, fsize)
         _set_subreaper()
 
     @staticmethod
@@ -349,9 +312,6 @@ class LocalRunner:
             stderr=subprocess.STDOUT,
             close_fds=True,
             start_new_session=True,
-            user=self._uid,
-            group=self._uid,
-            extra_groups=[] if self._uid is not None else None,
             preexec_fn=self._setup,
         )
         if proc.stdout is None:

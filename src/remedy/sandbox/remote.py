@@ -1,9 +1,7 @@
 """Sidecar runner: commands run in a credential-free container sharing the workspace.
 
 Wire format: one JSON object per line over a Unix socket, one connection per command.
-Request:  {"v":1,"op":"run","command":str,"timeout":number}
-Response: {"v":1,"ok":true,"exit_code":int,"output":str,"duration_seconds":number,
-           "timed_out":bool}  or  {"v":1,"ok":false,"error":str}
+Request: `_Request`. Response: `_Reply`, with a result or an error.
 
 Trust: the server is less trusted than the client. The client bounds the size of what it
 reads, checks every field's type and range, and never waits longer than timeout plus a
@@ -21,7 +19,6 @@ parent directory, that is a symlink.
 from __future__ import annotations
 
 import contextlib
-import json
 import math
 import os
 import select
@@ -32,13 +29,13 @@ import threading
 import time
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from remedy.core.models import CommandResult
 from remedy.core.ports import RemedyError
 from remedy.sandbox.local import EXIT_CANCELLED, EXIT_TIMEOUT, LocalRunner
 
-PROTOCOL_VERSION = 1
 MAX_REQUEST_BYTES = 32 * 1024
 MAX_COMMAND_CHARS = 16 * 1024
 MAX_TIMEOUT_SECONDS = 7200.0
@@ -48,10 +45,28 @@ CLIENT_GRACE_SECONDS = 15.0
 CONNECT_TIMEOUT_SECONDS = 5.0
 SERVER_IO_TIMEOUT_SECONDS = 30.0
 MAX_SOCKET_PATH_BYTES = 107
-_RESPONSE_KEYS = frozenset(
-    {"v", "ok", "exit_code", "output", "duration_seconds", "timed_out"}
-)
-_REQUEST_KEYS = frozenset({"v", "op", "command", "timeout"})
+
+
+class _Wire(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class _Request(_Wire):
+    command: str = Field(
+        max_length=MAX_COMMAND_CHARS, pattern=r"\A[^\x00]*\S[^\x00]*\z"
+    )
+    timeout: float = Field(gt=0, le=MAX_TIMEOUT_SECONDS)
+
+
+class _Result(CommandResult):
+    exit_code: int = Field(ge=0, le=255)
+    output: str = Field(max_length=MAX_OUTPUT_CHARS)
+    duration_seconds: float = Field(ge=0, allow_inf_nan=False)
+
+
+class _Reply(_Wire):
+    result: _Result | None = None
+    error: str = "unknown error"
 
 
 class _BadMessage(Exception):
@@ -66,16 +81,8 @@ def _check_socket_path(path: str) -> None:
         raise RemedyError("socket directory must not be a symlink")
 
 
-def _encode(message: dict[str, Any]) -> bytes:
-    return (json.dumps(message, separators=(",", ":")) + "\n").encode("utf-8")
-
-
-def _is_int(value: object) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
-
-
-def _is_number(value: object) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
+def _encode(message: BaseModel) -> bytes:
+    return message.model_dump_json().encode() + b"\n"
 
 
 class SidecarRunner:
@@ -104,14 +111,7 @@ class SidecarRunner:
         line_to_run = command
         if self._cwd is not None:
             line_to_run = f"cd {shlex.quote(str(self._cwd))} || exit 126\n{command}"
-        request = _encode(
-            {
-                "v": PROTOCOL_VERSION,
-                "op": "run",
-                "command": line_to_run,
-                "timeout": timeout,
-            }
-        )
+        request = _encode(_Request(command=line_to_run, timeout=timeout))
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:
             sock.settimeout(CONNECT_TIMEOUT_SECONDS)
@@ -164,39 +164,12 @@ class SidecarRunner:
     @staticmethod
     def _parse(command: str, line: bytes) -> CommandResult:
         try:
-            message = json.loads(line.decode("utf-8"))
-        except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-            raise RemedyError("sidecar reply is not valid JSON") from exc
-        if not isinstance(message, dict) or message.get("v") != PROTOCOL_VERSION:
-            raise RemedyError("sidecar reply has the wrong protocol version")
-        ok = message.get("ok")
-        if not isinstance(ok, bool):
-            raise RemedyError("sidecar reply has an invalid ok flag")
-        if not ok:
-            error = message.get("error")
-            text = error[:200] if isinstance(error, str) else "unknown error"
-            raise RemedyError(f"sidecar refused the command: {text}")
-        if set(message) != _RESPONSE_KEYS:
-            raise RemedyError("sidecar reply has unexpected fields")
-        exit_code = message["exit_code"]
-        output = message["output"]
-        duration = message["duration_seconds"]
-        timed_out = message["timed_out"]
-        if not _is_int(exit_code) or not 0 <= exit_code <= 255:
-            raise RemedyError("sidecar reply has an invalid exit code")
-        if not isinstance(output, str) or len(output) > MAX_OUTPUT_CHARS:
-            raise RemedyError("sidecar reply has invalid output")
-        if not _is_number(duration) or not math.isfinite(duration) or duration < 0:
-            raise RemedyError("sidecar reply has an invalid duration")
-        if not isinstance(timed_out, bool):
-            raise RemedyError("sidecar reply has an invalid timed_out flag")
-        return CommandResult(
-            command=command,
-            exit_code=exit_code,
-            output=output,
-            duration_seconds=min(float(duration), 2 * MAX_TIMEOUT_SECONDS),
-            timed_out=timed_out,
-        )
+            reply = _Reply.model_validate_json(line, strict=True)
+        except ValidationError:
+            raise RemedyError("sidecar reply is not valid") from None
+        if reply.result is None:
+            raise RemedyError(f"sidecar refused the command: {reply.error[:200]}")
+        return reply.result.model_copy(update={"command": command})
 
 
 def _prepare_socket(path: str) -> None:
@@ -222,26 +195,12 @@ def _read_request(conn: socket.socket) -> tuple[str, float]:
         if len(buf) > MAX_REQUEST_BYTES:
             raise _BadMessage("request is too large")
     try:
-        message = json.loads(bytes(buf[: buf.index(b"\n")]).decode("utf-8"))
-    except (UnicodeDecodeError, ValueError, RecursionError) as exc:
-        raise _BadMessage("request is not valid JSON") from exc
-    if not isinstance(message, dict) or set(message) != _REQUEST_KEYS:
-        raise _BadMessage("request has the wrong fields")
-    if message["v"] != PROTOCOL_VERSION or message["op"] != "run":
-        raise _BadMessage("unsupported version or operation")
-    command = message["command"]
-    timeout = message["timeout"]
-    if (
-        not isinstance(command, str)
-        or not command.strip()
-        or len(command) > MAX_COMMAND_CHARS
-    ):
-        raise _BadMessage("command is empty or too long")
-    if "\x00" in command:
-        raise _BadMessage("command contains NUL")
-    if not _is_number(timeout) or not 0 < timeout <= MAX_TIMEOUT_SECONDS:
-        raise _BadMessage("timeout is out of range")
-    return command, float(timeout)
+        request = _Request.model_validate_json(
+            bytes(buf[: buf.index(b"\n")]), strict=True
+        )
+    except ValidationError:
+        raise _BadMessage("request is not valid") from None
+    return request.command, request.timeout
 
 
 def _serve_one(conn: socket.socket, runner: LocalRunner) -> None:
@@ -249,7 +208,7 @@ def _serve_one(conn: socket.socket, runner: LocalRunner) -> None:
     try:
         command, timeout = _read_request(conn)
     except _BadMessage as exc:
-        _send(conn, {"v": PROTOCOL_VERSION, "ok": False, "error": str(exc)})
+        _send(conn, _Reply(error=str(exc)))
         return
     cancel = threading.Event()
     outcome: dict[str, CommandResult | str] = {}
@@ -270,29 +229,12 @@ def _serve_one(conn: socket.socket, runner: LocalRunner) -> None:
     worker.join()
     result = outcome.get("result")
     if isinstance(result, CommandResult):
-        _send(
-            conn,
-            {
-                "v": PROTOCOL_VERSION,
-                "ok": True,
-                "exit_code": result.exit_code,
-                "output": result.output,
-                "duration_seconds": result.duration_seconds,
-                "timed_out": result.timed_out,
-            },
-        )
+        _send(conn, _Reply(result=_Result(**{**result.model_dump(), "command": ""})))
     else:
-        _send(
-            conn,
-            {
-                "v": PROTOCOL_VERSION,
-                "ok": False,
-                "error": str(outcome.get("error", "failed"))[:200],
-            },
-        )
+        _send(conn, _Reply(error=str(outcome.get("error", "failed"))[:200]))
 
 
-def _send(conn: socket.socket, message: dict[str, Any]) -> None:
+def _send(conn: socket.socket, message: BaseModel) -> None:
     with contextlib.suppress(OSError):
         conn.sendall(_encode(message))
 
@@ -302,14 +244,13 @@ def serve_workspace(
     root: Path,
     *,
     home: Path,
-    uid: int | None = None,
     env_passthrough: Iterable[str] = (),
     stop: threading.Event | None = None,
 ) -> None:
     """Serve commands for `root` until `stop` is set. One request at a time."""
     path = str(socket_path)
     _prepare_socket(path)
-    runner = LocalRunner(root, home, uid=uid, env_passthrough=env_passthrough)
+    runner = LocalRunner(root, home, env_passthrough=env_passthrough)
     old_umask = os.umask(0o117)
     try:
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

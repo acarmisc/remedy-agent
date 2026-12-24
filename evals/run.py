@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import Any, Literal, cast
 
 from evals.cases import CASES, Case
 from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
@@ -56,19 +56,20 @@ def attempt(case: Case, model: ModelConfig, budget: BudgetConfig) -> tuple[bool,
 
 
 def _request(group: IssueGroup, root: Path) -> FixRequest:
-    request = SimpleNamespace(
+    tree = SimpleNamespace(root=root, files=lambda: [group.paths[0]])
+    return FixRequest(
         group=group,
         rules=(),
-        # The model fixer only needs the root of the workspace.
-        workspace=SimpleNamespace(root=root),
+        # The model fixer needs no more of the workspace than this.
+        workspace=cast(Any, tree),
         attempt=1,
         feedback="",
         previous_diff="",
+        model_id=None,
         max_tokens=100_000,
         deadline=time.monotonic() + 300,
         cancel=threading.Event(),
     )
-    return cast(FixRequest, request)
 
 
 def passes(case: Case, root: Path) -> bool:
