@@ -9,6 +9,10 @@ suppresses the rule does not; a second run opens no duplicate; termination clean
 neither output, prompts nor pull requests; isolation by sidecar, and by the two users of
 the AgentCore entry script.
 
+**Verified by CI on GitHub, on every push.** Both images build on amd64 and on arm64 without emulation.
+Each is started there, its tools run, and it is scanned for known vulnerabilities. The Helm chart passes
+`helm lint`, and every example renders to valid Kubernetes objects.
+
 **Not verified.** Nothing below has run once:
 
 | What | How to check it |
@@ -16,8 +20,6 @@ the AgentCore entry script.
 | A real SonarQube, above all matching issues between two scans on Community Build | One mission in `report`, then `propose` with `max_issues_per_run: 1` |
 | A real GitHub repository and GitHub App | Same run, on a sandbox repository |
 | Fix quality with a real model | `just evals`, then review the first 20 pull requests |
-| Image builds, on both architectures | `ci` on GitHub |
-| `helm lint` and `helm template`. The templates were rendered with a small stand-in | `ci` on GitHub |
 | AKS with Workload Identity and Key Vault | Install with `values-examples/aks.yaml` |
 | AgentCore, its Scheduler target and the two-user entry script there | Deploy the template in a test account |
 | The Collector configuration and the metric names in the dashboard | Start the Collector and compare |
