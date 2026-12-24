@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.0.2 - 2026-12-24
+
+- GitLab, on gitlab.com or your own server: draft merge requests, labels and the status issue. Set `repo.host: gitlab`.
+- Plain Kubernetes manifests and a step-by-step [deployment guide](docs/deploy.md).
+- Helm chart: disk requests for GKE Autopilot and a GKE example. The chart is now signed.
+- Images also carry the plain version as a tag.
+
 ## 0.0.1 - 2026-12-24
 
 First release. It has not run yet against a real SonarQube, GitHub repository or model: start in `report` mode.

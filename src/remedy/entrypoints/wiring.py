@@ -39,6 +39,7 @@ from remedy.telemetry.logging import register_secret
 from remedy.telemetry.otel import setup_telemetry
 from remedy.vcs.auth import TokenProvider
 from remedy.vcs.github import GitHubHost
+from remedy.vcs.gitlab import GitLabHost
 from remedy.verify.policy import DiffPolicy
 from remedy.verify.scanner import SonarScanner
 from remedy.verify.sonar import SonarScanVerifier
@@ -47,7 +48,11 @@ log = logging.getLogger(__name__)
 
 # Toolchain locations inside the image. They hold no credentials.
 TOOLCHAIN_ENV: Final = ("JAVA_HOME",)
-_GITHUB: Final = (Secret.GITHUB_TOKEN, Secret.GITHUB_APP_KEY)
+_HOST_SECRETS: Final = {
+    "github": (Secret.GITHUB_TOKEN, Secret.GITHUB_APP_KEY),
+    "gitlab": (Secret.GITLAB_TOKEN,),
+}
+Host = GitHubHost | GitLabHost
 
 
 def work_dir() -> Path:
@@ -124,24 +129,34 @@ def _source(mission: Mission, client: SonarClient) -> IssueSource:
     return WebApiSource(client, mission.sonar, mission.select)
 
 
-def _host(mission: Mission, private: Path, run_id: str) -> GitHubHost | None:
-    if not any(read_secret(name) for name in _GITHUB):
+def _host(mission: Mission, private: Path, run_id: str) -> Host | None:
+    if not any(read_secret(name) for name in _HOST_SECRETS[mission.repo.host]):
         if mission.mode is Mode.PROPOSE:
-            raise RemedyError("propose mode needs GitHub credentials")
-        log.warning("no GitHub credentials: existing pull requests are not considered")
+            raise RemedyError(f"propose mode needs {mission.repo.host} credentials")
+        log.warning("no code host credentials: existing pull requests are ignored")
         return None
+    shared = None if mission.verify.isolation == "process" else work_dir()
+    if mission.repo.host == "gitlab":
+        return GitLabHost(
+            mission.repo,
+            mission.delivery,
+            lambda: require_secret(Secret.GITLAB_TOKEN),
+            private / "git",
+            run_id,
+            shared_dir=shared,
+        )
     return GitHubHost(
         mission.repo,
         mission.delivery,
         TokenProvider.from_secrets(api_url=mission.repo.api_url),
         private / "git",
         run_id,
-        shared_dir=None if mission.verify.isolation == "process" else work_dir(),
+        shared_dir=shared,
     )
 
 
 def _narrower(
-    loaded: LoadedMission, host: GitHubHost | None
+    loaded: LoadedMission, host: Host | None
 ) -> Callable[[Mission, str], Mission | None]:
     def narrow(mission: Mission, sha: str) -> Mission | None:
         if host is None:

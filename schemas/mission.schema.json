@@ -126,7 +126,7 @@
         },
         "status_issue": {
           "default": true,
-          "description": "Remember failed attempts in one GitHub issue, so that the same issues are not tried every night. Needs Issues: write",
+          "description": "Remember failed attempts in one issue of the repository, so that the same issues are not tried every night. On GitHub it needs Issues: write",
           "title": "Status Issue",
           "type": "boolean"
         }
@@ -404,7 +404,7 @@
       "properties": {
         "api_url": {
           "default": "https://api.github.com",
-          "description": "https://HOST/api/v3 for GitHub Enterprise Server",
+          "description": "https://HOST/api/v3 for GitHub Enterprise Server. On GitLab it defaults to {git_url}/api/v4",
           "title": "Api Url",
           "type": "string"
         },
@@ -415,11 +415,22 @@
         },
         "git_url": {
           "default": "https://github.com",
+          "description": "On GitLab, the address of your server; default https://gitlab.com",
           "title": "Git Url",
           "type": "string"
         },
+        "host": {
+          "default": "github",
+          "enum": [
+            "github",
+            "gitlab"
+          ],
+          "title": "Host",
+          "type": "string"
+        },
         "slug": {
-          "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+          "description": "owner/name, or group/subgroup/name on GitLab",
+          "pattern": "^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$",
           "title": "Slug",
           "type": "string"
         }

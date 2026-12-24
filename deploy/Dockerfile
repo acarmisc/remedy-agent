@@ -67,7 +67,7 @@ ARG REVISION
 ARG CREATED
 ARG SOURCE_URL
 LABEL org.opencontainers.image.title="remedy-agent" \
-      org.opencontainers.image.description="Fixes SonarQube issues, verifies each fix and opens draft GitHub pull requests" \
+      org.opencontainers.image.description="Fixes SonarQube issues, verifies each fix and opens draft pull or merge requests" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}" \
       org.opencontainers.image.created="${CREATED}" \

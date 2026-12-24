@@ -36,7 +36,7 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 |---|---|---|
 | `image.repository`, `image.digest`, `image.tag`, `image.target` | `…/remedy-agent`, `""`, `""`, `runtime` | Tag is `<appVersion>-<target>` unless set. Digest wins. |
 | `missions.<name>.schedule`, `timeZone`, `suspend`, `config` | required, `Etc/UTC`, `false` | `config` is the mission YAML; `config.mission` must equal the key. |
-| `secrets.existingSecret`, `secrets.keys` | `""`, `[]` | Keys from: SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, GITHUB_TOKEN, LLM_API_KEY, API_TOKEN |
+| `secrets.existingSecret`, `secrets.keys` | `""`, `[]` | Keys from: SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, GITHUB_TOKEN, GITLAB_TOKEN, LLM_API_KEY, API_TOKEN |
 | `serviceAccount.workloadIdentity` | disabled | Adds the client-id annotation. Enabling the pod label may mount the projected token into every container, the sidecar included. Check this on your cluster before enabling it. |
 | `podSecurity.agentUid`, `sidecarUid`, `fsGroup` | 10001, 10002, 10000 | Both containers can write `/work` through the shared group. |
 | `jobs.activeDeadlineSeconds` | 7200 | Hard stop for one run. |

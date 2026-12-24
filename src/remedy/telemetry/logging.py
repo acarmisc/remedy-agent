@@ -27,6 +27,7 @@ _PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"ghp_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
     re.compile(r"ghs_[A-Za-z0-9]{20,}"),
+    re.compile(r"\bgl[a-z]{2,6}-[A-Za-z0-9_.-]{20,}"),
     re.compile(r"sq[apu]_[A-Za-z0-9]{20,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
     re.compile(r"AKIA[0-9A-Z]{16}"),

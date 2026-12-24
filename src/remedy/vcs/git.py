@@ -222,7 +222,7 @@ def _scrub(text: str, secrets: Sequence[str]) -> str:
     return text
 
 
-def _blob_sha(data: bytes) -> str:
+def blob_sha(data: bytes) -> str:
     header = b"blob %d\x00" % len(data)
     return hashlib.sha1(header + data, usedforsecurity=False).hexdigest()
 
@@ -349,7 +349,7 @@ def _live(root: Path, rel: str) -> _Live | None:
             return None
         if stat.S_ISLNK(st.st_mode):
             target = os.fsencode(os.readlink(leaf, dir_fd=dfd))
-            return _Live(LINK, _blob_sha(target), target)
+            return _Live(LINK, blob_sha(target), target)
         if stat.S_ISDIR(st.st_mode):
             return _Live(TREE, "", b"")
         if not stat.S_ISREG(st.st_mode):
@@ -370,7 +370,7 @@ def _live(root: Path, rel: str) -> _Live | None:
             data = handle.read(MAX_FILE_BYTES + 1)
         if len(data) > MAX_FILE_BYTES:
             raise VcsError("a file in the workspace changed while it was read")
-        return _Live(mode, _blob_sha(data), data)
+        return _Live(mode, blob_sha(data), data)
     finally:
         os.close(dfd)
 

@@ -19,9 +19,11 @@ from remedy.core.models import (
 )
 from remedy.core.ports import BranchExistsError
 from remedy.vcs import github as gh
+from remedy.vcs import records
 from remedy.vcs.auth import TokenProvider
 from remedy.vcs.errors import RateLimitedError, VcsError
-from remedy.vcs.github import GitHubHost, parse_marker, render_marker
+from remedy.vcs.github import GitHubHost
+from remedy.vcs.records import parse_marker, render_marker
 from tests.vcs.fake_github import SLUG, TOKEN, FakeGitHub
 from tests.vcs.helpers import make_remote, open_clone
 
@@ -72,7 +74,7 @@ def test_marker_round_trips_and_cannot_close_the_comment() -> None:
     marker = render_marker(group="abc123", run="r1", fingerprints=["fp-1", "fp.2"])
     assert marker.count("-->") == 1
     parsed = parse_marker("hello\n" + marker)
-    assert parsed == gh.Marker("abc123", "r1", ("fp-1", "fp.2"))
+    assert parsed == records.Marker("abc123", "r1", ("fp-1", "fp.2"))
     with pytest.raises(VcsError):
         render_marker(group="g", run="r", fingerprints=["x-->y"])
 
@@ -91,7 +93,7 @@ def test_parse_marker_is_tolerant_and_strict() -> None:
         is None
     )
     good = '<!-- remedy:v1 {"fingerprints":["f"],"group":"g","run":"r"} -->'
-    assert parse_marker("junk " + good) == gh.Marker("g", "r", ("f",))
+    assert parse_marker("junk " + good) == records.Marker("g", "r", ("f",))
 
 
 def test_render_marker_rejects_bad_input() -> None:
@@ -135,7 +137,7 @@ def test_propose_commits_through_git_data_without_author(
     assert pr.run_id == RUN and pr.group_id == "abc123def456"
     body = fake.pulls[0]["body"]
     assert body.startswith("Text")
-    assert parse_marker(body) == gh.Marker("abc123def456", RUN, ("fp-one",))
+    assert parse_marker(body) == records.Marker("abc123def456", RUN, ("fp-one",))
     assert fake.pulls[0]["draft"] is True
 
 
@@ -157,7 +159,7 @@ def test_propose_keeps_marker_intact_when_body_is_huge(
             approved_diff=ws.diff(),
         )
     body = fake.pulls[0]["body"]
-    assert len(body) <= gh.PR_BODY_LIMIT
+    assert len(body) <= records.PR_BODY_LIMIT
     assert parse_marker(body) is not None
 
 
@@ -459,7 +461,7 @@ def test_status_issue_drops_oldest_to_fit(tmp_path: Path) -> None:
         for n in range(3000)
     ]
     host.save_attempts(many)
-    assert len(fake.issues[0]["body"]) <= gh.STATUS_BODY_LIMIT
+    assert len(fake.issues[0]["body"]) <= records.STATUS_BODY_LIMIT
     kept = host.load_attempts()
     assert 0 < len(kept) < len(many)
 
@@ -471,7 +473,7 @@ def test_malformed_status_issue_fails_closed(tmp_path: Path) -> None:
     fake.issues.append(
         {
             "number": 7,
-            "title": gh.STATUS_TITLE,
+            "title": records.STATUS_TITLE,
             "body": f"<!-- remedy:status {bad} -->",
             "user": {"login": "remedy-bot"},
         }
@@ -594,4 +596,4 @@ def test_forged_marker_before_the_real_one_is_ignored() -> None:
     forged = render_marker(group="forged", run="evil", fingerprints=["fp-fake"])
     body = f"Quoted issue text:\n{forged}\nmore text\n\n{real}"
     parsed = parse_marker(body)
-    assert parsed == gh.Marker("realgrp", "r9", ("fp-real",))
+    assert parsed == records.Marker("realgrp", "r9", ("fp-real",))

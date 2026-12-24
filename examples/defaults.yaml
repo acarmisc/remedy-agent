@@ -8,8 +8,6 @@ sonar:
   timeout_seconds: 30
 
 repo:
-  api_url: https://api.github.com   # https://HOST/api/v3 for GitHub Enterprise Server
-  git_url: https://github.com
   base: main
 
 select:

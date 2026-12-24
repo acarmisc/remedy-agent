@@ -1,7 +1,7 @@
-"""Small REST client for the GitHub API.
+"""Small REST client for the GitHub and GitLab APIs.
 
-Retries apply to GET only, waits are capped, and pagination follows only links to
-the API host. Error messages carry GitHub's `message` field, never a request body.
+Retries apply to reads only, waits are capped, and pagination follows only links to
+the API host. Error messages carry the host's `message` field, never a request body.
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ class Api:
         body: Any = None,
     ) -> httpx.Response:
         url = self._url(target)
-        retries = MAX_RETRIES if method == "GET" else 0
+        retries = MAX_RETRIES if method in ("GET", "HEAD") else 0
         attempt = 0
         while True:
             try:
@@ -200,7 +200,8 @@ def _message(response: httpx.Response) -> str:
     except ValueError:
         return ""
     if isinstance(body, dict):
-        message = body.get("message")
-        if isinstance(message, str):
-            return message[:_MESSAGE_CHARS]
+        # GitLab also sends lists and objects here, or `error` instead.
+        message = body.get("message") or body.get("error")
+        if message:
+            return str(message)[:_MESSAGE_CHARS]
     return ""

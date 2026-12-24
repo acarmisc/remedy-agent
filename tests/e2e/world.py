@@ -14,7 +14,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 Json = Any
 SLUG = "acme/demo"
@@ -144,11 +144,14 @@ class World:
             def do_PATCH(self) -> None:
                 self.do_POST()
 
+            do_PUT = do_PATCH
+
             def do_POST(self) -> None:
                 size = int(self.headers.get("content-length", 0))
                 world._dispatch(self, self.rfile.read(size))
 
             do_DELETE = do_GET
+            do_HEAD = do_GET
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         if tls is not None:
@@ -167,10 +170,13 @@ class World:
         wanted = {
             "/sonar": ("read-token", "scan-token"),
             "/gh": ("gh-token",),
+            "/gl": ("gl-token",),
             "/llm": ("llm-key",),
         }
         area = "/" + url.path.split("/")[1]
         given = handler.headers.get("authorization", "")
+        if area == "/gl":
+            given = f"Bearer {handler.headers.get('private-token')}"
         if given not in {f"Bearer {t}" for t in wanted.get(area, ())}:
             self.unauthorized.append(url.path)
             return _send(handler, 401, {"message": "bad credentials"})
@@ -180,6 +186,8 @@ class World:
             status, reply = self._sonar(path, query, form, body, given)
         elif area == "/gh":
             status, reply = self._github(handler.command, path, body)
+        elif area == "/gl":
+            return self._gitlab(handler, unquote(path), query, body)
         else:
             return self._llm(handler, json.loads(body))
         _send(handler, status, reply)
@@ -187,8 +195,9 @@ class World:
     def _git(
         self, handler: BaseHTTPRequestHandler, path: str, query: str, body: bytes
     ) -> None:
-        expected = base64.b64encode(b"x-access-token:gh-token").decode()
-        if handler.headers.get("authorization") != f"Basic {expected}":
+        pairs = (b"x-access-token:gh-token", b"x-access-token:gl-token")
+        expected = {f"Basic {base64.b64encode(p).decode()}" for p in pairs}
+        if handler.headers.get("authorization") not in expected:
             handler.send_response(401)
             handler.send_header("WWW-Authenticate", 'Basic realm="git"')
             handler.send_header("content-length", "0")
@@ -375,6 +384,79 @@ class World:
         if re.fullmatch(rf"{repo}/issues/\d+/labels", path):
             return 200, []
         return 404, {"message": f"no route {method} {path}"}
+
+    # --- GitLab ------------------------------------------------------------
+
+    def _gitlab(
+        self,
+        handler: BaseHTTPRequestHandler,
+        path: str,
+        query: dict[str, str],
+        body: bytes,
+    ) -> None:
+        method, data = handler.command, json.loads(body) if body else {}
+        path = path.removeprefix("/api/v4")
+        author = {"username": "project_7_bot_x"}
+        if path == "/user":
+            return _send(handler, 200, author)
+        path = path.removeprefix(f"/projects/{SLUG}")
+        if path == "/repository/branches/main":
+            return _send(handler, 200, {"commit": {"id": self.head("main")}})
+        if path.startswith("/repository/branches/") and method == "DELETE":
+            branch = path.removeprefix("/repository/branches/")
+            git("update-ref", "-d", f"refs/heads/{branch}", cwd=self.bare)
+            return _send(handler, 204, None)
+        if path.startswith("/repository/files/") and method == "HEAD":
+            name = path.removeprefix("/repository/files/")
+            entry = git("ls-tree", query["ref"], "--", name, cwd=self.bare).split()
+            handler.send_response(200 if entry else 404)
+            if entry:
+                executable = str(entry[0] == "100755").lower()
+                handler.send_header("X-Gitlab-Blob-Id", entry[2])
+                handler.send_header("X-Gitlab-Execute-Filemode", executable)
+            return handler.end_headers()
+        if path == "/repository/commits":
+            ref = f"refs/heads/{data['branch']}"
+            if self.head(ref):
+                text = f"A branch called '{data['branch']}' already exists."
+                return _send(handler, 400, {"message": text})
+            commit = self._gitlab_commit(data)
+            git("update-ref", ref, commit, cwd=self.bare)
+            reply = {"id": commit, "parent_ids": [data["start_sha"]]}
+            return _send(handler, 201, reply)
+        if path == "/merge_requests" and method == "POST":
+            if self.refuse_pulls:
+                return _send(handler, 409, {"message": ["refused"]})
+            common = {"iid": len(self.pulls) + 1, "state": "opened", "author": author}
+            project = {"source_project_id": 7, "target_project_id": 7}
+            self.pulls.append({**common, **project, "web_url": "https://gl/1", **data})
+            return _send(handler, 201, self.pulls[-1])
+        if path == "/issues" and method == "POST":
+            self.issues.append({"iid": 1, "author": author, **data})
+            return _send(handler, 201, self.issues[-1])
+        if path == "/issues/1" and method == "PUT":
+            self.issues[0].update(data)
+            return _send(handler, 200, self.issues[0])
+        if path in ("/merge_requests", "/issues"):
+            assert query["author_username"] == author["username"]
+            return _send(handler, 200, self.pulls if "merge" in path else self.issues)
+        return _send(handler, 404, {"message": f"404 {method} {path}"})
+
+    def _gitlab_commit(self, data: dict[str, Json]) -> str:
+        entries = []
+        for action in data["actions"]:
+            entry = {"path": action["file_path"], "mode": "0", "sha": "0" * 40}
+            if action["action"] != "delete":
+                raw = base64.b64decode(action["content"])
+                entry["sha"] = git(
+                    "hash-object", "-w", "--stdin", cwd=self.bare, data=raw
+                )
+                entry["mode"] = "100644"
+            entries.append(entry)
+        base = data["start_sha"]
+        tree = self._tree({"base_tree": base, "tree": entries})
+        args = ["commit-tree", tree, "-p", base, "-m", data["commit_message"]]
+        return git(*args, cwd=self.bare)
 
     def _tree(self, data: dict[str, Json]) -> str:
         index = self.bare / "e2e.index"

@@ -10,6 +10,8 @@ from remedy.core.models import CheckStatus, IssueGroup, RuleInfo, Usage, Verific
 
 _MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+!|<>~$])")
 _LINKABLE = re.compile(r"(?i)\b(https?|gh-|www)")
+# GitLab links !1, %1, &1 and $1, and notifies what they point to.
+_GITLAB_REF = re.compile(r"([!%&$])(?=\d)")
 _ICON = {
     CheckStatus.PASSED: "✅ passed",
     CheckStatus.FAILED: "❌ failed",
@@ -28,6 +30,7 @@ def plain(text: str, limit: int = 300) -> str:
     escaped = _MARKDOWN.sub(r"\\\1", line)
     # A zero-width joiner stops GitHub from linking @user, #1, GH-1 and bare URLs.
     escaped = escaped.replace("@", "@\u200d").replace("\\#", "\\#\u200d")
+    escaped = _GITLAB_REF.sub("\\1\u200d", escaped)
     return _LINKABLE.sub(lambda m: m[0][0] + "\u200d" + m[0][1:], escaped)
 
 
@@ -92,7 +95,7 @@ def body(
         "",
         f"<sub>Fixer {plain(fixer)} · {usage.total_tokens} tokens · "
         f"${usage.cost_usd:.2f} · run `{run_id}` · group `{group.id}`. "
-        "A person must review and merge. Closing this pull request tells the agent "
+        "A person must review and merge. Closing it without merging tells the agent "
         "not to propose the same fix again.</sub>",
     ]
     return "\n".join(lines) + "\n"

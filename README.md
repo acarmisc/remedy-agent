@@ -1,10 +1,10 @@
 # remedy-agent
 
 Reads issues from your SonarQube, fixes them, proves each fix with your build, your tests and a
-second Sonar analysis, and opens a draft pull request. It runs as a Kubernetes CronJob or on
+second Sonar analysis, and opens a draft pull request on GitHub or a draft merge request on GitLab. It runs as a Kubernetes CronJob or on
 Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
 
-> **Status: 0.0.1, not yet run against a real SonarQube, GitHub or model.** The test suite runs the
+> **Status: 0.0.2, not yet run against a real SonarQube, GitHub, GitLab or model.** The test suite runs the
 > real command against a simulated world. See [what is verified](docs/decisions/0001-verification-status.md)
 > before you rely on it.
 
@@ -17,7 +17,7 @@ Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
    files with a small set of tools.
 4. Checks the diff against a policy, then builds, tests and scans again. The issue must be gone and
    no new one may appear. On failure the model gets the reason, for up to three attempts.
-5. Opens a draft pull request through the GitHub API with evidence and the run id. Issues that already
+5. Opens a draft pull request through the API of GitHub or GitLab with evidence and the run id. Issues that already
    have a pull request are skipped, and failed ones wait before a retry.
 
 The model only edits files. Selection, verification, git and GitHub are ordinary code. Repository
@@ -41,6 +41,7 @@ Report mode lists what would be done and changes nothing. For `mode: propose` al
 | `SONAR_TOKEN` | Browse and See Source Code on the project |
 | `SONAR_SCAN_TOKEN` | Community Build: Create Projects, Execute Analysis and Administer Quality Profiles, to scan in a temporary private project. Developer Edition and higher: Execute Analysis on the project |
 | `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_KEY` | Contents and Pull requests: write. Issues: write, for labels and for the one issue that remembers failed attempts (`delivery.status_issue`) |
+| `GITLAB_TOKEN`, with `repo.host: gitlab` | A project access token: role Developer, scopes `api` and `read_repository` |
 | `LLM_API_KEY` | Your gateway |
 | `API_TOKEN` | Protects `serve` and `mcp` |
 

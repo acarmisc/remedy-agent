@@ -4,14 +4,15 @@ from __future__ import annotations
 
 from enum import StrEnum
 from pathlib import PurePosixPath
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from remedy.core.models import Severity
 
 NAME = r"^[a-z0-9][a-z0-9-]{0,62}$"
-SLUG = r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
+SLUG = r"^[A-Za-z0-9_.-]+(/[A-Za-z0-9_.-]+)+$"
 RULE = r"^[A-Za-z0-9_-]+:[A-Za-z0-9_.*-]+$"
 
 
@@ -63,13 +64,41 @@ class SonarConfig(Section):
 
 
 class RepoConfig(Section):
-    slug: str = Field(pattern=SLUG)
+    host: Literal["github", "gitlab"] = "github"
+    slug: str = Field(
+        pattern=SLUG, description="owner/name, or group/subgroup/name on GitLab"
+    )
     base: str = "main"
     api_url: str = Field(
         default="https://api.github.com",
-        description="https://HOST/api/v3 for GitHub Enterprise Server",
+        description="https://HOST/api/v3 for GitHub Enterprise Server. "
+        "On GitLab it defaults to {git_url}/api/v4",
     )
-    git_url: str = "https://github.com"
+    git_url: str = Field(
+        default="https://github.com",
+        description="On GitLab, the address of your server; default https://gitlab.com",
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _gitlab_defaults(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or data.get("host") != "gitlab":
+            return data
+        git_url = data.get("git_url", "https://gitlab.com")
+        api_url = f"{str(git_url).rstrip('/')}/api/v4"
+        return {"api_url": api_url, **data, "git_url": git_url}
+
+    @model_validator(mode="after")
+    def _consistent(self) -> RepoConfig:
+        if self.host == "github" and self.slug.count("/") != 1:
+            raise ValueError("repo.slug must be owner/name on GitHub")
+        # The token goes to both, so a leftover GitHub address must not receive it.
+        if (
+            self.host == "gitlab"
+            and urlsplit(self.api_url).netloc != urlsplit(self.git_url).netloc
+        ):
+            raise ValueError("repo.api_url and repo.git_url must be the same server")
+        return self
 
 
 class SelectConfig(Section):
@@ -163,8 +192,8 @@ class DeliveryConfig(Section):
     max_failures: int = Field(default=3, ge=1)
     status_issue: bool = Field(
         default=True,
-        description="Remember failed attempts in one GitHub issue, so that the same "
-        "issues are not tried every night. Needs Issues: write",
+        description="Remember failed attempts in one issue of the repository, so that "
+        "the same issues are not tried every night. On GitHub it needs Issues: write",
     )
 
 

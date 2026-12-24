@@ -1,7 +1,7 @@
 [project]
 name = "remedy-agent"
-version = "0.0.1"
-description = "Autonomous agent that fixes SonarQube issues, verifies each fix and opens draft GitHub PRs"
+version = "0.0.2"
+description = "Autonomous agent that fixes SonarQube issues, verifies each fix and opens draft pull or merge requests"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

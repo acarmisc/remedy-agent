@@ -14,7 +14,7 @@ from typing import Any
 import httpx
 import pytest
 
-from tests.e2e.world import BACKEND, World, call
+from tests.e2e.world import BACKEND, World, call, git
 
 RUFF = shutil.which("ruff") or str(Path(sys.executable).with_name("ruff"))
 pytestmark = pytest.mark.skipif(
@@ -36,8 +36,8 @@ mode: propose
 sonar: {{url: "http://127.0.0.1:{http}/sonar", project: demo}}
 repo:
   slug: acme/demo
-  api_url: https://localhost:{https}/gh
   git_url: https://localhost:{https}
+  {host}
 select: {{rules: {{allow: ["{rule}"]}}}}
 verify:
   test: ['env > env-seen.log; mv env-seen.log $HOME/; {test}']
@@ -68,10 +68,14 @@ def write_mission(
     socket: str = "/unused.sock",
     rule: str = "python:S1481",
     test: str = f"{sys.executable} -B tests/check.py",
+    host: str = "github",
 ) -> Path:
     missions = world.tmp / "missions"
     missions.mkdir(exist_ok=True)
+    api = f"api_url: https://localhost:{world.https}"
+    repo = f"{api}/gh" if host == "github" else f"host: gitlab\n  {api}/gl/api/v4"
     text = MISSION.format(
+        host=repo,
         http=world.http,
         https=world.https,
         engine=engine,
@@ -97,6 +101,7 @@ def environment(world: World) -> dict[str, str]:
         "REMEDY_SONAR_TOKEN": "read-token",
         "REMEDY_SONAR_SCAN_TOKEN": "scan-token",
         "REMEDY_GITHUB_TOKEN": "gh-token",
+        "REMEDY_GITLAB_TOKEN": "gl-token",
         "REMEDY_LLM_API_KEY": "llm-key",
         "PYTHONHASHSEED": "0",
     }
@@ -167,6 +172,41 @@ def test_an_issue_becomes_a_verified_pull_request(world: World, engine: str) -> 
 
     finish(start(world, engine=engine))
     assert len(world.pulls) == 1, "a second run must not duplicate"
+
+
+def test_a_fix_becomes_a_draft_merge_request_on_gitlab(world: World) -> None:
+    world.reply = good_model
+    code, output = finish(start(world, host="gitlab"))
+    assert code == 0, output
+    merge_request = world.pulls[0]
+    assert merge_request["title"].startswith("Draft: fix: ")
+    assert merge_request["target_branch"] == "main"
+    branch = merge_request["source_branch"]
+    assert world.changed_files(branch) == ["app/calc.py"]
+    assert "unused" not in world.show(branch, "app/calc.py")
+    assert world.unauthorized == []
+    assert "gl-token" not in output + json.dumps([world.pulls, world.llm_requests])
+
+    finish(start(world, host="gitlab"))
+    assert len(world.pulls) == 1, "a second run must not duplicate"
+
+
+def test_gitlab_keeps_no_branch_without_a_merge_request(world: World) -> None:
+    world.reply = good_model
+    world.refuse_pulls = True
+    code, output = finish(start(world, host="gitlab"))
+    assert code == 1, output
+    assert world.pulls == []
+    assert git("branch", "--list", "remedy/*", cwd=world.bare) == ""
+
+
+def test_gitlab_remembers_failed_attempts(world: World) -> None:
+    world.reply = lambda _request, _turn: {"content": "I would rather not."}
+    finish(start(world, host="gitlab"))
+    assert world.issues[0]["title"] == "Remedy status"
+    calls = len(world.llm_requests)
+    finish(start(world, host="gitlab"))
+    assert len(world.llm_requests) == calls, "a failed issue must wait"
 
 
 def test_a_fix_that_sonar_rejects_is_never_proposed(world: World) -> None:

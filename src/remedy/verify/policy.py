@@ -32,6 +32,7 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/.git/**",
     "**/.github/**",
     "**/.gitlab-ci*",
+    "**/.gitlab/**",
     "**/.circleci/**",
     "**/Jenkinsfile*",
     "**/azure-pipelines*",
@@ -179,6 +180,7 @@ SECRETS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY")),
     ("GitHub token", re.compile(r"\bghp_[A-Za-z0-9]{20,}")),
     ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}")),
+    ("GitLab token", re.compile(r"\bgl[a-z]{2,6}-[A-Za-z0-9_.-]{20,}")),
     ("AWS access key", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
     ("Slack token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}")),
 )

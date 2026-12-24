@@ -31,7 +31,12 @@ def _mission(folder: str, tmp_path: Path) -> Path:
 
 
 @pytest.mark.parametrize(
-    ("folder", "mode"), [("report", Mode.REPORT), ("propose", Mode.PROPOSE)]
+    ("folder", "mode"),
+    [
+        ("report", Mode.REPORT),
+        ("propose", Mode.PROPOSE),
+        ("propose-gitlab", Mode.PROPOSE),
+    ],
 )
 def test_missions_load_and_use_the_sidecar(
     folder: str, mode: Mode, tmp_path: Path

@@ -134,7 +134,7 @@ class Run:
         if self.mission.mode is Mode.REPORT or not state.groups:
             return
         if self.host is None:
-            raise RemedyError("propose mode needs GitHub credentials")
+            raise RemedyError("propose mode needs credentials for the code host")
         self._propose_all(self.host, state, pull_requests, list(attempts))
 
     def _report_totals(self, pull_requests: Sequence[PullRequest]) -> None:

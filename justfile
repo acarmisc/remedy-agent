@@ -41,7 +41,7 @@ helm-lint:
 kustomize-lint:
     #!/usr/bin/env bash
     set -euo pipefail
-    for name in report propose; do
+    for name in report propose propose-gitlab; do
       kubectl kustomize "deploy/kubernetes/$name" | {{ kubeconform }} -strict -summary -kubernetes-version 1.30.0
     done
 

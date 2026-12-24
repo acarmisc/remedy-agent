@@ -8,6 +8,9 @@ sonar:
 
 repo:
   slug: my-org/my-repo                    # CHANGE
+  # On GitLab, also:
+  # host: gitlab
+  # git_url: https://gitlab.example.com
   base: main
 
 select:

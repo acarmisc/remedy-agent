@@ -5,7 +5,7 @@ kind: Component
 metadata:
   name: remedy-agent
   title: Remedy agent
-  description: Scheduled agent that fixes SonarQube issues, verifies each fix and opens draft GitHub pull requests.
+  description: Scheduled agent that fixes SonarQube issues, verifies each fix and opens draft pull or merge requests on GitHub and GitLab.
   tags: [ai-agent, sonarqube, code-quality]
   annotations:
     backstage.io/techdocs-ref: dir:.
@@ -16,7 +16,7 @@ metadata:
     ai-agent.io/endpoint: CHANGE-agentcore-invocation-url
     ai-agent.io/health: CHANGE-agentcore-health-url
     ai-agent.io/telemetry-id: remedy-agent
-    ai-agent.io/version: "0.0.1"
+    ai-agent.io/version: "0.0.2"
     ai-agent.io/purpose: Fixes SonarQube issues one group at a time, verifies each fix with a Sonar scan and opens a draft pull request.
     ai-agent.io/capabilities: "code-fix:reasoning,verification:tools,pull-request:tools"
     ai-agent.io/billing-model: per-token

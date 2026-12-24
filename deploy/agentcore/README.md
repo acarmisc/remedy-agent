@@ -32,6 +32,7 @@ Use the digest that `mirror-ecr.yml` copied. Tags are rejected by the template.
   Secrets Manager through boto3, using the `REMEDY_<NAME>_SECRET_ID` variables that the template sets
   from the ARN parameters. The execution role may call `secretsmanager:GetSecretValue` on those
   ARNs only. A customer KMS key needs its own `kms:Decrypt` grant.
+- **GitLab.** Not wired here yet: the template only passes a GitHub token.
 - **Health.** `/ping` must answer `HealthyBusy` while a run is active, and `/invocations` must answer
   at once. Both are CLI behaviour: the template cannot enforce them.
 - **Isolation.** AgentCore has no sidecars. The `agentcore` image starts as root and its entry script

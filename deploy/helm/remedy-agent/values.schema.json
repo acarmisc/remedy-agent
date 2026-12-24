@@ -50,6 +50,7 @@
         "GITHUB_APP_INSTALLATION_ID",
         "GITHUB_APP_KEY",
         "GITHUB_TOKEN",
+        "GITLAB_TOKEN",
         "LLM_API_KEY",
         "API_TOKEN"
       ]

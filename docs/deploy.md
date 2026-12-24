@@ -53,6 +53,7 @@ Read [the note on Sonar's licence](decisions/0003-sonar-licence.md) first, and u
 | `SONAR_TOKEN` | Browse on the project |
 | `SONAR_SCAN_TOKEN` | Community Build: Create Projects, Execute Analysis, Administer Quality Profiles. Developer Edition and higher: Execute Analysis on the project |
 | `GITHUB_TOKEN` | Fine-grained, one repository: Contents, Pull requests and Issues, all read and write |
+| or `GITLAB_TOKEN` | See [GitLab](#gitlab) |
 | `LLM_API_KEY` | A key of your gateway, with a spending limit |
 
 Put each in a file of its own, outside the repository and without a final newline, then:
@@ -72,6 +73,8 @@ kubectl apply -k deploy/kubernetes/propose
 kubectl -n remedy create job propose-1 --from=cronjob/remedy
 kubectl -n remedy logs -f job/propose-1 -c agent --pod-running-timeout=5m
 ```
+
+For GitLab, use `propose-gitlab` in place of `propose`, and `GITLAB_TOKEN` in the secret.
 
 It ends with a link to a draft pull request, or with the reason there is none. Both are useful answers.
 
@@ -96,13 +99,26 @@ at a time. Send traces to a Collector as described in [observability](observabil
 `kubectl -n remedy logs job/NAME -c workspace` shows the sandbox. More steps are in the
 [triage guide](../.agents/skills/triage-failed-run/SKILL.md).
 
+## GitLab
+
+Use a **project access token** with role Developer and scopes `api` and `read_repository`. GitLab.com
+offers it from Premium; on your own server any licence has it.
+
+- **Rotate the token, do not create a new one.** A new token is a new user, and the agent trusts only
+  what its own user wrote. It would forget closed merge requests and failed attempts.
+- **Your pipeline runs on the agent's branch**, with code that a model wrote. Mark deployment variables
+  as protected, so that branches like `remedy/...` do not receive them.
+- The server needs https and a recent GitLab: the agent compares every committed file with what it
+  verified, through headers that old versions do not send. If they are missing, it deletes its branch.
+- Push rules on commit messages or branch names apply to the agent too. The log quotes the refusal.
+
 ## GKE
 
 - DNS goes to a link-local address with NodeLocal DNSCache, which Autopilot always uses, or with Cloud DNS.
   The policy allows both, on port 53 only.
 - Autopilot gives 1 GiB of disk to a container that asks for nothing. The manifests ask for more, within
   the 10 GiB that a pod may have.
-- A private cluster needs Cloud NAT to reach GitHub, the package registry and `ghcr.io`.
+- A private cluster needs Cloud NAT to reach GitHub or GitLab, the package registry and `ghcr.io`.
 
 ## Private certificate authority
 
