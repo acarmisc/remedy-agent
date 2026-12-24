@@ -1,0 +1,17 @@
+remedy-agent {{ .Chart.AppVersion }} is installed as release {{ .Release.Name }}.
+
+Missions: {{ keys .Values.missions | sortAlpha | join ", " | default "none (add missions to values)" }}
+CronJobs: kubectl -n {{ .Release.Namespace }} get cronjobs -l app.kubernetes.io/instance={{ .Release.Name }}
+
+Isolation: each run has an "agent" container (secrets) and a "workspace" sidecar (no secrets).
+Mission configs must keep verify.isolation: sidecar. The chart refuses to render otherwise.
+
+Trigger one run now:
+  kubectl -n {{ .Release.Namespace }} create job --from=cronjob/{{ include "remedy.fullname" . }}-<mission> manual-1
+
+{{- if or .Values.serve.enabled .Values.mcp.enabled }}
+Serve and MCP are ClusterIP only. Reach them with: kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "remedy.fullname" . }} 8080
+Every call needs the API_TOKEN bearer token. Without network policy ingress, nothing outside the pod can connect.
+{{- end }}
+
+Secrets: {{ if .Values.keyVault.enabled }}Azure Key Vault via the CSI driver{{ else if .Values.secrets.existingSecret }}Kubernetes Secret "{{ .Values.secrets.existingSecret }}"{{ else }}none configured{{ end }}.

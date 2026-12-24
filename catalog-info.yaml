@@ -1,0 +1,30 @@
+# Backstage catalog entry for remedy-agent. Annotation names follow the ai-agent.io/* convention
+# used by backstage-plugin-ai-agents. Change the owner group before registering.
+apiVersion: backstage.io/v1alpha1
+kind: Component
+metadata:
+  name: remedy-agent
+  title: Remedy agent
+  description: Scheduled agent that fixes SonarQube issues, verifies each fix and opens draft GitHub pull requests.
+  tags: [ai-agent, sonarqube, code-quality]
+  annotations:
+    backstage.io/techdocs-ref: dir:.
+    github.com/project-slug: acarmisc/remedy-agent
+    ai-agent.io/runtime: bedrock-agentcore
+    ai-agent.io/runtime-handle: RemedyAgent
+    # CHANGE: the AgentCore invocation URL and health URL are not known until the runtime is deployed.
+    ai-agent.io/endpoint: CHANGE-agentcore-invocation-url
+    ai-agent.io/health: CHANGE-agentcore-health-url
+    ai-agent.io/telemetry-id: remedy-agent
+    ai-agent.io/version: "0.1.0"
+    ai-agent.io/purpose: Fixes SonarQube issues one group at a time, verifies each fix with a Sonar scan and opens a draft pull request.
+    ai-agent.io/capabilities: "code-fix:reasoning,verification:tools,pull-request:tools"
+    ai-agent.io/billing-model: per-token
+    ai-agent.io/hire-schema: >-
+      [{"name":"mission","label":"Mission","type":"select","required":true,"options":["dependency-fixer"],"default":"dependency-fixer","help":"Mission name as declared in the mission files. Each mission has its own Sonar project and repository."},
+       {"name":"action","label":"Action","type":"select","required":true,"options":["report","propose"],"default":"report","help":"report = list the issues the mission would fix; propose = open draft pull requests"}]
+    ai-agent.io/prompt-template: "Run the '{mission}' mission in '{action}' mode."
+spec:
+  type: ai-agent
+  lifecycle: experimental
+  owner: group:default/platform-team

@@ -1,0 +1,271 @@
+name: release
+
+# A v* tag publishes both images (amd64 and arm64, SBOM and provenance attached, keyless
+# cosign signature by digest) and the Helm chart as an OCI artifact, then creates the GitHub
+# Release. Nothing is published unless the tag matches pyproject.toml, the chart and the
+# pinned versions, and the gate passes.
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: verify tag and run the gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    env:
+      KUBECONFORM: docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+      minor: ${{ steps.tag.outputs.minor }}
+      prerelease: ${{ steps.tag.outputs.prerelease }}
+      short_sha: ${{ steps.tag.outputs.short_sha }}
+      created: ${{ steps.tag.outputs.created }}
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Resolve and validate the tag
+        id: tag
+        env:
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z]+)*)?$'
+          if [[ ! "$REF_NAME" =~ $semver ]]; then
+            echo "::error::'$REF_NAME' is not a release tag (vMAJOR.MINOR.PATCH, optionally -suffix)."
+            exit 1
+          fi
+          version="${REF_NAME#v}"
+          core="${version%%-*}"
+          prerelease=false
+          if [[ "$version" == *-* ]]; then prerelease=true; fi
+          {
+            echo "version=$version"
+            echo "minor=${core%.*}"
+            echo "prerelease=$prerelease"
+            echo "short_sha=$(git rev-parse --short=7 HEAD)"
+            echo "created=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+
+      - name: Install just
+        uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2.0.0
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.17.3
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Check that every version matches the tag
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          uv run --frozen python - "$VERSION" <<'PY'
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          import yaml
+
+          version = sys.argv[1]
+          project = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          chart = yaml.safe_load(Path("deploy/helm/remedy-agent/Chart.yaml").read_text(encoding="utf-8"))
+          found = {
+              "pyproject.toml project.version": project,
+              "deploy/helm/remedy-agent/Chart.yaml version": chart["version"],
+              "deploy/helm/remedy-agent/Chart.yaml appVersion": chart["appVersion"],
+          }
+          stale = {name: value for name, value in found.items() if str(value) != version}
+          for name, value in stale.items():
+              print(f"::error::{name} is {value!r}, but the tag needs {version!r}")
+          if stale:
+              sys.exit(1)
+          print(f"version {version} matches pyproject.toml and the chart")
+          PY
+
+      - name: Run the gate
+        run: just check
+
+
+  images:
+    name: image ${{ matrix.target }}
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    strategy:
+      fail-fast: true
+      matrix:
+        target: [python, rust, agentcore]
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Load pinned versions from deploy/versions.env
+        run: grep -E '^[A-Z0-9_]+=' deploy/versions.env >> "$GITHUB_ENV"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3.7.0
+        with:
+          platforms: linux/amd64,linux/arm64
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image tags
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5.10.0
+        with:
+          images: ghcr.io/${{ github.repository }}
+          flavor: |
+            latest=false
+          tags: |
+            type=raw,value=${{ needs.verify.outputs.version }}-${{ matrix.target }}
+            type=raw,value=${{ needs.verify.outputs.minor }}-${{ matrix.target }},enable=${{ needs.verify.outputs.prerelease == 'false' }}
+            type=raw,value=sha-${{ needs.verify.outputs.short_sha }}-${{ matrix.target }}
+          labels: |
+            org.opencontainers.image.title=remedy-agent
+            org.opencontainers.image.version=${{ needs.verify.outputs.version }}
+
+      - name: Build and push multi-arch image
+        id: push
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: .
+          file: deploy/Dockerfile
+          target: ${{ matrix.target }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+          build-args: |
+            PYTHON_IMAGE=${{ env.PYTHON_IMAGE }}
+            UV_IMAGE=${{ env.UV_IMAGE }}
+            JAVA_IMAGE=${{ env.JAVA_IMAGE }}
+            SCANNER_IMAGE=${{ env.SCANNER_IMAGE }}
+            RUST_IMAGE=${{ env.RUST_IMAGE }}
+            RUFF_VERSION=${{ env.RUFF_VERSION }}
+            VERSION=${{ needs.verify.outputs.version }}
+            REVISION=${{ github.sha }}
+            CREATED=${{ needs.verify.outputs.created }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=release-${{ matrix.target }}
+          cache-to: type=gha,mode=max,scope=release-${{ matrix.target }}
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      # Sign by digest, so every tag that points at the image is covered.
+      - name: Sign the image (keyless)
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: cosign sign --yes "${IMAGE}@${DIGEST}"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+  chart:
+    name: publish the Helm chart
+    needs: [verify, images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Install Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+        with:
+          version: v3.17.3
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+
+      - name: Package and push the chart
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          set -euo pipefail
+          owner="${OWNER,,}"
+          echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "$ACTOR" --password-stdin
+          helm lint deploy/helm/remedy-agent
+          helm package deploy/helm/remedy-agent --destination "$RUNNER_TEMP/chart"
+          helm push "$RUNNER_TEMP"/chart/remedy-agent-*.tgz "oci://ghcr.io/${owner}/charts" 2>&1 | tee "$RUNNER_TEMP/push.log"
+          digest="$(sed -n 's/^Digest: //p' "$RUNNER_TEMP/push.log" | tail -n 1)"
+          test -n "$digest"
+          echo "CHART_DIGEST=$digest" >> "$GITHUB_ENV"
+          echo "CHART_REF=ghcr.io/${owner}/charts/remedy-agent@${digest}" >> "$GITHUB_ENV"
+
+      - name: Sign the chart (keyless)
+        run: cosign sign --yes "$CHART_REF"
+
+  release:
+    name: create the GitHub Release
+    needs: [verify, images, chart]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=()
+          if [ "$PRERELEASE" = "true" ]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag --title "remedy-agent ${TAG#v}" --generate-notes "${flags[@]}"

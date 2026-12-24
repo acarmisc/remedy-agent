@@ -95,6 +95,9 @@ MANDATORY_KEYS = frozenset(
         "sonar.scm.disabled",
         "sonar.working.directory",
         "sonar.scanner.metadataFilePath",
+        # Sonar documents both spellings, depending on the version. Clippy runs build
+        # scripts of the repository, and here they would sit next to the scan token.
+        "sonar.rust.clippy.enable",
         "sonar.rust.clippy.enabled",
         "sonar.qualitygate.wait",
         "sonar.branch.name",
@@ -325,6 +328,7 @@ def build_properties(
             "sonar.scm.disabled": "true",
             "sonar.working.directory": str(work_dir),
             "sonar.scanner.metadataFilePath": str(metadata_path),
+            "sonar.rust.clippy.enable": "false",
             "sonar.rust.clippy.enabled": "false",
             "sonar.qualitygate.wait": "false",
         }
@@ -337,6 +341,12 @@ def build_properties(
 # --- process ----------------------------------------------------------------
 
 
+def _path_without_cargo(path: str) -> str:
+    """An analyzer that cannot find Cargo cannot compile the repository."""
+    entries = [e for e in path.split(os.pathsep) if not os.path.exists(f"{e}/cargo")]
+    return os.pathsep.join(entries)
+
+
 class SonarScanner:
     """Runs one scan. The token reaches the process only through SONAR_TOKEN."""
 
@@ -347,12 +357,16 @@ class SonarScanner:
         work_root: Path,
         token_provider: Callable[[], str],
         cancel: threading.Event | None = None,
+        cache_dir: Path | None = None,
     ) -> None:
+        """`cache_dir` keeps downloaded analyzers between scans. The scanner executes
+        them, so it must be as private as `work_root`."""
         if not argv:
             raise ValueError("scanner argv must not be empty")
         self._argv = tuple(argv)
         self._work_root = work_root
         self._token_provider = token_provider
+        self._cache_dir = cache_dir
         self._cancel = cancel or threading.Event()
 
     def scan(self, request: ScanRequest, *, timeout: float) -> str:
@@ -392,10 +406,11 @@ class SonarScanner:
 
     def _environment(self, private: Path, token: str) -> dict[str, str]:
         env = {k: os.environ[k] for k in _ENV_PASSTHROUGH if k in os.environ}
+        env["PATH"] = _path_without_cargo(env.get("PATH", os.defpath))
         env.update(
             {
                 "HOME": str(private / "home"),
-                "SONAR_USER_HOME": str(private / "sonar-user"),
+                "SONAR_USER_HOME": str(self._cache_dir or private / "sonar-user"),
                 "TMPDIR": str(private / "tmp"),
                 "SONAR_TOKEN": token,
             }

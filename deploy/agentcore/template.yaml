@@ -1,0 +1,205 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  remedy-agent on Amazon Bedrock AgentCore Runtime (VPC mode) with an EventBridge Scheduler
+  schedule per mission. Property names follow the AWS::BedrockAgentCore::Runtime reference.
+  Secrets are read by the CLI from AWS Secrets Manager (REMEDY_<NAME>_SECRET_ID), see README.md.
+
+Parameters:
+  AgentRuntimeName:
+    Type: String
+    Default: RemedyAgent
+    AllowedPattern: "[a-zA-Z][a-zA-Z0-9_]{0,47}"
+    Description: Letters, digits and underscores only, starting with a letter.
+  ImageUri:
+    Type: String
+    AllowedPattern: "^[0-9]{12}\\.dkr\\.ecr\\.[a-z0-9-]+\\.amazonaws\\.com/[a-z0-9._/-]+@sha256:[a-f0-9]{64}$"
+    Description: ECR image by digest. Tags are not accepted, so the runtime never drifts.
+  EcrRepositoryName:
+    Type: String
+    Description: Repository name that ImageUri points to. Used to scope the pull permission.
+  SubnetIds:
+    Type: CommaDelimitedList
+    Description: Private subnets with a route to SonarQube, GitHub and the LLM endpoint (NAT or endpoints).
+  SecurityGroupIds:
+    Type: CommaDelimitedList
+    Description: Security group whose egress allows only the required destinations.
+  SonarReadTokenSecretArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    Description: Secrets Manager ARN of the Sonar read token (SONAR_TOKEN).
+  SonarScanTokenSecretArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    Description: Secrets Manager ARN of the Sonar scan token (SONAR_SCAN_TOKEN).
+  GithubTokenSecretArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    Description: Secrets Manager ARN of the GitHub token (GITHUB_TOKEN).
+  LlmApiKeySecretArn:
+    Type: String
+    AllowedPattern: "^arn:aws[a-zA-Z-]*:secretsmanager:[a-z0-9-]+:[0-9]{12}:secret:.+$"
+    Description: Secrets Manager ARN of the LLM API key (LLM_API_KEY).
+  ProtocolVersion:
+    Type: String
+    Default: HTTP
+    AllowedValues: [HTTP, MCP, A2A, AGUI]
+  DisableAdotObservability:
+    Type: String
+    Default: "true"
+    AllowedValues: ["true", "false"]
+    Description: Value of DISABLE_ADOT_OBSERVABILITY. remedy exports its own OTLP traces.
+  OtlpEndpoint:
+    Type: String
+    Default: ""
+    Description: OTLP/HTTP endpoint reachable from the subnets. Empty disables export.
+
+Conditions:
+  HasOtlp: !Not [!Equals [!Ref OtlpEndpoint, ""]]
+
+Resources:
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AgentRuntimeName}-execution"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: bedrock-agentcore.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnLike:
+                aws:SourceArn: !Sub "arn:${AWS::Partition}:bedrock-agentcore:${AWS::Region}:${AWS::AccountId}:*"
+      Policies:
+        - PolicyName: runtime-minimum
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PullOwnImage
+                Effect: Allow
+                Action: [ecr:BatchGetImage, ecr:GetDownloadUrlForLayer]
+                Resource: !Sub "arn:${AWS::Partition}:ecr:${AWS::Region}:${AWS::AccountId}:repository/${EcrRepositoryName}"
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: Logs
+                Effect: Allow
+                Action: [logs:CreateLogGroup, logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub "arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/bedrock-agentcore/runtimes/*"
+              # VPC mode: the runtime creates elastic network interfaces in SubnetIds.
+              # Scope to the subnets once the ENI resource ARNs are confirmed for your account.
+              # The CLI reads exactly these secrets through boto3 at start-up.
+              - Sid: ReadMissionSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref SonarReadTokenSecretArn, !Ref SonarScanTokenSecretArn, !Ref GithubTokenSecretArn, !Ref LlmApiKeySecretArn]
+              - Sid: VpcNetworkInterfaces
+                Effect: Allow
+                Action: [ec2:CreateNetworkInterface, ec2:DescribeNetworkInterfaces, ec2:DeleteNetworkInterface]
+                Resource: "*"
+
+  AgentRuntime:
+    Type: AWS::BedrockAgentCore::Runtime
+    Properties:
+      AgentRuntimeName: !Ref AgentRuntimeName
+      Description: remedy-agent, one runtime for all missions
+      RoleArn: !GetAtt ExecutionRole.Arn
+      AgentRuntimeArtifact:
+        ContainerConfiguration:
+          ContainerUri: !Ref ImageUri
+      NetworkConfiguration:
+        NetworkMode: VPC
+        NetworkModeConfig:
+          SecurityGroups: !Ref SecurityGroupIds
+          Subnets: !Ref SubnetIds
+      ProtocolConfiguration: !Ref ProtocolVersion
+      EnvironmentVariables:
+        REMEDY_TRUST_PLATFORM_AUTH: "true"
+        REMEDY_SONAR_TOKEN_SECRET_ID: !Ref SonarReadTokenSecretArn
+        REMEDY_SONAR_SCAN_TOKEN_SECRET_ID: !Ref SonarScanTokenSecretArn
+        REMEDY_GITHUB_TOKEN_SECRET_ID: !Ref GithubTokenSecretArn
+        REMEDY_LLM_API_KEY_SECRET_ID: !Ref LlmApiKeySecretArn
+        REMEDY_WORK_DIR: /tmp/remedy/work
+        REMEDY_STATE_DIR: /tmp/remedy/private-state
+        HOME: /tmp
+        DISABLE_ADOT_OBSERVABILITY: !Ref DisableAdotObservability
+        OTEL_EXPORTER_OTLP_ENDPOINT: !If [HasOtlp, !Ref OtlpEndpoint, !Ref AWS::NoValue]
+        OTEL_EXPORTER_OTLP_PROTOCOL: http/protobuf
+        OTEL_SERVICE_NAME: remedy-agent
+
+  SchedulerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub "${AgentRuntimeName}-scheduler"
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: scheduler.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+      Policies:
+        - PolicyName: invoke-runtime
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: bedrock-agentcore:InvokeAgentRuntime
+                Resource:
+                  - !GetAtt AgentRuntime.AgentRuntimeArn
+                  - !Sub "${AgentRuntime.AgentRuntimeArn}/*"
+        - PolicyName: dead-letter
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: sqs:SendMessage
+                Resource: !GetAtt SchedulerDeadLetterQueue.Arn
+
+  SchedulerDeadLetterQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${AgentRuntimeName}-scheduler-dlq"
+      MessageRetentionPeriod: 1209600
+      SqsManagedSseEnabled: true
+
+  # One schedule per mission. Copy this resource for each mission and change the name,
+  # expression and payload. CloudFormation cannot loop over a map without a macro.
+  DependencyFixerSchedule:
+    Type: AWS::Scheduler::Schedule
+    Properties:
+      Name: !Sub "${AgentRuntimeName}-dependency-fixer"
+      Description: Invokes the dependency-fixer mission once per schedule
+      ScheduleExpression: "cron(0 3 ? * MON-FRI *)"
+      ScheduleExpressionTimezone: Europe/Rome
+      FlexibleTimeWindow:
+        Mode: "OFF"
+      State: ENABLED
+      Target:
+        # Universal target. Scheduler waits for the response, and a long run can time out
+        # on the Scheduler side and be recorded as failed. The runtime must answer at once
+        # ("accepted") and run the mission in the background. See README.md.
+        Arn: !Sub "arn:${AWS::Partition}:scheduler:::aws-sdk:bedrockagentcore:invokeAgentRuntime"
+        RoleArn: !GetAtt SchedulerRole.Arn
+        Input: !Sub >-
+          {"AgentRuntimeArn":"${AgentRuntime.AgentRuntimeArn}","RuntimeSessionId":"dependency-fixer-scheduled-session-0001","Payload":"{\"mission\":\"dependency-fixer\"}"}
+        RetryPolicy:
+          MaximumRetryAttempts: 0
+          MaximumEventAgeInSeconds: 3600
+        DeadLetterConfig:
+          Arn: !GetAtt SchedulerDeadLetterQueue.Arn
+
+Outputs:
+  AgentRuntimeArn:
+    Value: !GetAtt AgentRuntime.AgentRuntimeArn
+  ExecutionRoleArn:
+    Value: !GetAtt ExecutionRole.Arn
+  SchedulerDeadLetterQueueUrl:
+    Value: !Ref SchedulerDeadLetterQueue

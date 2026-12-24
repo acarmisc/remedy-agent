@@ -256,6 +256,20 @@
           "description": "Required unless provider is bedrock",
           "title": "Base Url"
         },
+        "context_window": {
+          "anyOf": [
+            {
+              "minimum": 8000,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Tokens the model accepts. Set it for models behind a gateway: without it the harness assumes 200k when it decides what to offload",
+          "title": "Context Window"
+        },
         "default": {
           "minLength": 1,
           "title": "Default",
@@ -295,6 +309,12 @@
           },
           "title": "Prices",
           "type": "object"
+        },
+        "prompt_caching": {
+          "default": false,
+          "description": "Ask LiteLLM to add cache points; for Claude models behind it. Bedrock always caches where the model supports it.",
+          "title": "Prompt Caching",
+          "type": "boolean"
         },
         "provider": {
           "default": "litellm",

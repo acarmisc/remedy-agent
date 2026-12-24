@@ -184,6 +184,17 @@ class ModelConfig(Section):
     )
     engine: Literal["harness", "sdk"] = "harness"
     max_output_tokens: int = Field(default=16_000, ge=256)
+    context_window: int | None = Field(
+        default=None,
+        ge=8_000,
+        description="Tokens the model accepts. Set it for models behind a gateway: "
+        "without it the harness assumes 200k when it decides what to offload",
+    )
+    prompt_caching: bool = Field(
+        default=False,
+        description="Ask LiteLLM to add cache points; for Claude models behind it. "
+        "Bedrock always caches where the model supports it.",
+    )
     prices: dict[str, Price] = Field(default_factory=dict)
 
     @model_validator(mode="after")

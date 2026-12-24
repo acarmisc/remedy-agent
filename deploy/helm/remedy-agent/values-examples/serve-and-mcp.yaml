@@ -1,0 +1,29 @@
+# Serve and MCP enabled, both behind API_TOKEN. Only for clusters where the ingress
+# namespace is trusted; the token is the only authentication.
+image:
+  repository: change-registry.example.com/remedy-agent
+  target: python
+secrets:
+  existingSecret: remedy-agent-secrets
+  keys: [API_TOKEN, SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_TOKEN, LLM_API_KEY]
+serve:
+  enabled: true
+mcp:
+  enabled: true
+networkPolicy:
+  enabled: true
+  ingressFromNamespaces:
+    - kubernetes.io/metadata.name: CHANGE-ingress-namespace
+missions:
+  smoke:
+    schedule: "0 6 * * *"
+    config:
+      mission: smoke
+      mode: report
+      sonar:
+        url: https://sonarqube.CHANGE.internal
+        project: CHANGE_project_key
+      repo:
+        slug: CHANGE-org/CHANGE-repo
+      verify:
+        isolation: sidecar

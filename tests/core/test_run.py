@@ -47,7 +47,8 @@ class World:
     def _policy(self, group: IssueGroup, workspace: Workspace) -> CheckResult:
         return CheckResult(name="policy", status=self.policy, detail="no")
 
-    def _tools(self, workspace: Workspace) -> Tools:
+    def _tools(self, mission: Mission, workspace: Workspace) -> Tools:
+        self.tools_mission = mission
         return Tools(
             runner=f.Runner(),
             check_policy=self._policy,
@@ -297,6 +298,14 @@ def test_empty_allow_list_fixes_nothing() -> None:
     result = world.run()
     assert result.selected == 0
     assert result.skipped[0].reason == "rule not allowed"
+
+
+def test_tools_are_built_from_the_narrowed_mission() -> None:
+    world = World()
+    narrowed = f.mission(fix={"max_changed_files": 1})
+    world.run_object.narrow = lambda _mission, _sha: narrowed
+    world.run()
+    assert world.tools_mission is narrowed
 
 
 def test_repository_can_opt_out() -> None:

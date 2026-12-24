@@ -177,9 +177,13 @@ class CodeHost(Protocol):
         title: str,
         body: str,
         commit_message: str,
+        approved_diff: str,
     ) -> PullRequest:
         """Commit the tree on a new branch and open a PR. The implementation appends
         the machine-readable marker (group id, run id, fingerprints) to the body.
+
+        `approved_diff` is what the policy and the checks saw. The tree is read once
+        more here, so raise if it no longer yields the same diff.
 
         Creating the branch is the lock between concurrent runs: raise
         BranchExistsError if it exists. If the PR cannot be opened, delete the branch

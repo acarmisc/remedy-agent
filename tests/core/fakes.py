@@ -138,7 +138,9 @@ class Host:
         title: str,
         body: str,
         commit_message: str,
+        approved_diff: str,
     ) -> PullRequest:
+        assert workspace.diff() == approved_diff
         if branch in self.branches:
             raise BranchExistsError(branch)
         self.branches.add(branch)

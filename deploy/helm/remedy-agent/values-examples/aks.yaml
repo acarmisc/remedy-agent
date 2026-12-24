@@ -1,0 +1,100 @@
+# Example for Azure Kubernetes Service. Placeholders are marked CHANGE; the GUIDs are
+# all-zero on purpose so that nothing here points at a real identity.
+image:
+  repository: change-registry.example.com/remedy-agent   # your registry or mirror
+  digest: sha256:0000000000000000000000000000000000000000000000000000000000000000  # CHANGE: digest from the release
+  target: python
+
+serviceAccount:
+  create: true
+  workloadIdentity:
+    enabled: true
+    clientId: "00000000-0000-0000-0000-000000000000"   # CHANGE: managed identity client id
+
+keyVault:
+  enabled: true
+  vaultName: CHANGE-kv-name
+  tenantId: "00000000-0000-0000-0000-000000000000"     # CHANGE
+  clientId: "00000000-0000-0000-0000-000000000000"     # CHANGE
+  objects:
+    - alias: SONAR_TOKEN
+      objectName: sonar-read-token
+    - alias: SONAR_SCAN_TOKEN
+      objectName: sonar-scan-token
+    - alias: GITHUB_APP_ID
+      objectName: github-app-id
+    - alias: GITHUB_APP_INSTALLATION_ID
+      objectName: github-app-installation-id
+    - alias: GITHUB_APP_KEY
+      objectName: github-app-key
+    - alias: LLM_API_KEY
+      objectName: llm-api-key
+
+missions:
+  dependency-fixer:
+    schedule: "0 3 * * 1-5"
+    timeZone: Europe/Rome
+    suspend: false
+    config:
+      mission: dependency-fixer
+      mode: propose
+      sonar:
+        url: https://sonarqube.CHANGE.internal
+        project: CHANGE_project_key
+      repo:
+        slug: CHANGE-org/CHANGE-repo
+        base: main
+      select:
+        severities: [BLOCKER, HIGH]
+        rules:
+          allow: ["python:*"]
+      verify:
+        isolation: sidecar
+        setup: ["uv sync --frozen"]
+        build: []
+        test: ["uv run pytest -q"]
+      model:
+        provider: litellm
+        base_url: https://llm-gateway.CHANGE.internal/v1
+        default: CHANGE-model-name
+        prices: {}
+
+podSecurity:
+  agentUid: 10001
+  sidecarUid: 10002
+  fsGroup: 10000
+
+jobs:
+  activeDeadlineSeconds: 7200
+
+# AKS nodes: the image is amd64 and arm64, so no selector is needed.
+nodeSelector: {}
+
+networkPolicy:
+  enabled: true
+  egress:
+    # Private SonarQube and LLM gateway addresses (CHANGE to your subnet ranges).
+    - cidr: 10.240.0.0/16
+      ports:
+        - port: 443
+          protocol: TCP
+    # GitHub has no fixed private range. With Cilium, use cilium.egressFqdns instead.
+    - cidr: 0.0.0.0/0
+      ports:
+        - port: 443
+          protocol: TCP
+    # OpenTelemetry Collector inside the cluster (CHANGE to your pod range).
+    - cidr: 10.244.0.0/16
+      ports:
+        - port: 4318
+          protocol: TCP
+  ingressFromNamespaces: []
+
+telemetry:
+  otlpEndpoint: http://otel-collector.observability.svc.cluster.local:4318
+  environment: aks-dev
+
+janitor:
+  enabled: true
+  schedule: "17 4 * * *"
+  timeZone: Europe/Rome

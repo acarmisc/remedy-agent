@@ -1,0 +1,25 @@
+{{- if or .Values.serve.enabled .Values.mcp.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "remedy.fullname" . }}
+  labels:
+    {{- include "remedy.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "remedy.selectorLabels" . | nindent 4 }}
+  ports:
+    {{- if .Values.serve.enabled }}
+    - name: http
+      port: {{ .Values.serve.port }}
+      targetPort: http
+      protocol: TCP
+    {{- end }}
+    {{- if .Values.mcp.enabled }}
+    - name: mcp
+      port: {{ .Values.mcp.port }}
+      targetPort: mcp
+      protocol: TCP
+    {{- end }}
+{{- end }}

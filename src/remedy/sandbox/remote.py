@@ -12,7 +12,7 @@ client disconnects.
 
 Mounts: both containers mount the workspace at the same path. Commands run with the
 server's root, so a client that reads files at a different path sees different content
-from what was built. The client sends no paths.
+from what was built. Commands start in the directory the client names.
 
 The socket directory is shared, so the client and server refuse a socket path, or a
 parent directory, that is a symlink.
@@ -25,6 +25,7 @@ import json
 import math
 import os
 import select
+import shlex
 import socket
 import stat
 import threading
@@ -80,8 +81,11 @@ def _is_number(value: object) -> bool:
 class SidecarRunner:
     """Client side. Implements CommandRunner; a malformed reply raises RemedyError."""
 
-    def __init__(self, socket_path: str | Path) -> None:
+    def __init__(self, socket_path: str | Path, cwd: Path | None = None) -> None:
+        """`cwd` is where commands start, by default the server's root. It must be the
+        same path in both containers."""
         self._path = str(socket_path)
+        self._cwd = cwd
         _check_socket_path(self._path)
 
     def run(
@@ -97,8 +101,16 @@ class SidecarRunner:
             raise RemedyError("timeout is out of range")
         if os.path.islink(self._path):
             raise RemedyError("socket path is a symlink")
+        line_to_run = command
+        if self._cwd is not None:
+            line_to_run = f"cd {shlex.quote(str(self._cwd))} || exit 126\n{command}"
         request = _encode(
-            {"v": PROTOCOL_VERSION, "op": "run", "command": command, "timeout": timeout}
+            {
+                "v": PROTOCOL_VERSION,
+                "op": "run",
+                "command": line_to_run,
+                "timeout": timeout,
+            }
         )
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         try:

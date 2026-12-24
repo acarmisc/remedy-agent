@@ -15,9 +15,9 @@ def create_mcp(runs: RunManager) -> MCPServer:
         "remedy-agent",
         version=__version__,
         instructions=(
-            "Fixes SonarQube issues and opens draft pull requests. The operator defines "
-            "the missions. Start with list_missions. Runs take minutes to hours: "
-            "start one, then poll get_run."
+            "Fixes SonarQube issues and opens draft pull requests. The operator "
+            "defines the missions. Start with list_missions. Runs take minutes to "
+            "hours: start one, then poll get_run."
         ),
     )
 

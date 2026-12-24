@@ -1,0 +1,585 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/acarmisc/remedy-agent/deploy/helm/remedy-agent/values.schema.json",
+  "title": "remedy-agent values",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "image",
+    "missions",
+    "secrets",
+    "networkPolicy"
+  ],
+  "$defs": {
+    "resourceList": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "pattern": "^[0-9]+(m|\\.[0-9]+)?$|^[0-9]+$"
+        },
+        "memory": {
+          "type": "string",
+          "pattern": "^[0-9]+(Ki|Mi|Gi|Ti|K|M|G|T)?$"
+        }
+      }
+    },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "requests": {
+          "$ref": "#/$defs/resourceList"
+        },
+        "limits": {
+          "$ref": "#/$defs/resourceList"
+        }
+      }
+    },
+    "secretKey": {
+      "type": "string",
+      "enum": [
+        "SONAR_TOKEN",
+        "SONAR_SCAN_TOKEN",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_INSTALLATION_ID",
+        "GITHUB_APP_KEY",
+        "GITHUB_TOKEN",
+        "LLM_API_KEY",
+        "API_TOKEN"
+      ]
+    },
+    "cron": {
+      "type": "string",
+      "minLength": 9,
+      "maxLength": 120
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "mission": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schedule",
+        "config"
+      ],
+      "properties": {
+        "schedule": {
+          "$ref": "#/$defs/cron"
+        },
+        "timeZone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "suspend": {
+          "type": "boolean"
+        },
+        "config": {
+          "type": "object",
+          "required": [
+            "mission",
+            "sonar",
+            "repo"
+          ],
+          "properties": {
+            "mission": {
+              "type": "string",
+              "pattern": "^[a-z0-9][a-z0-9-]{0,29}$"
+            }
+          }
+        }
+      }
+    },
+    "egressRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cidr"
+      ],
+      "properties": {
+        "cidr": {
+          "type": "string",
+          "pattern": "^[0-9a-fA-F.:]+/[0-9]{1,3}$"
+        },
+        "ports": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "port"
+            ],
+            "properties": {
+              "port": {
+                "$ref": "#/$defs/port"
+              },
+              "protocol": {
+                "type": "string",
+                "enum": [
+                  "TCP",
+                  "UDP"
+                ],
+                "default": "TCP"
+              }
+            }
+          }
+        }
+      }
+    },
+    "selectorMap": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 253
+      }
+    }
+  },
+  "properties": {
+    "image": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 3,
+          "pattern": "^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+$"
+        },
+        "digest": {
+          "type": "string",
+          "pattern": "^(sha256:[a-f0-9]{64})?$"
+        },
+        "tag": {
+          "type": "string",
+          "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?$",
+          "not": {
+            "const": "latest"
+          }
+        },
+        "target": {
+          "type": "string",
+          "enum": [
+            "python",
+            "rust"
+          ]
+        },
+        "pullPolicy": {
+          "type": "string",
+          "enum": [
+            "IfNotPresent",
+            "Always",
+            "Never"
+          ]
+        }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "nameOverride": {
+      "type": "string",
+      "maxLength": 63
+    },
+    "fullnameOverride": {
+      "type": "string",
+      "maxLength": 63
+    },
+    "serviceAccount": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "create": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 253
+        },
+        "annotations": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "labels": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "workloadIdentity": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            },
+            "clientId": {
+              "type": "string",
+              "pattern": "^([0-9a-fA-F-]{36})?$"
+            }
+          }
+        }
+      }
+    },
+    "missions": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z0-9][a-z0-9-]{0,29}$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/mission"
+      }
+    },
+    "secrets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "existingSecret",
+        "keys"
+      ],
+      "properties": {
+        "existingSecret": {
+          "type": "string",
+          "maxLength": 253
+        },
+        "keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/secretKey"
+          }
+        }
+      }
+    },
+    "keyVault": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "vaultName": {
+          "type": "string",
+          "pattern": "^([a-zA-Z0-9-]{3,24})?$"
+        },
+        "tenantId": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F-]{36})?$"
+        },
+        "clientId": {
+          "type": "string",
+          "pattern": "^([0-9a-fA-F-]{36})?$"
+        },
+        "objects": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "alias",
+              "objectName"
+            ],
+            "properties": {
+              "alias": {
+                "$ref": "#/$defs/secretKey"
+              },
+              "objectName": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9-]{1,127}$",
+                "description": "Key Vault secret name: letters, digits and dashes only"
+              }
+            }
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "required": [
+          "vaultName",
+          "tenantId",
+          "clientId",
+          "objects"
+        ],
+        "properties": {
+          "vaultName": {
+            "minLength": 3
+          },
+          "objects": {
+            "minItems": 1
+          }
+        }
+      }
+    },
+    "podSecurity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "agentUid": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2147483647
+        },
+        "sidecarUid": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2147483647
+        },
+        "fsGroup": {
+          "type": "integer",
+          "minimum": 1000,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "sidecar": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resources": {
+          "$ref": "#/$defs/resources"
+        },
+        "homeSizeLimit": {
+          "type": "string",
+          "pattern": "^([0-9]+(Ki|Mi|Gi|Ti)?)?$"
+        }
+      }
+    },
+    "resources": {
+      "$ref": "#/$defs/resources"
+    },
+    "jobs": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "activeDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 5460,
+          "maximum": 604800,
+          "description": "Must exceed the run budget (90 min) plus margin"
+        },
+        "ttlSecondsAfterFinished": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2592000
+        },
+        "successfulJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "failedJobsHistoryLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "startingDeadlineSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600
+        },
+        "terminationGracePeriodSeconds": {
+          "type": "integer",
+          "minimum": 30,
+          "maximum": 600
+        }
+      }
+    },
+    "runtimeClassName": {
+      "type": "string",
+      "maxLength": 253
+    },
+    "nodeSelector": {
+      "$ref": "#/$defs/selectorMap"
+    },
+    "tolerations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "podLabels": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "networkPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "egress": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/egressRule"
+          }
+        },
+        "ingressFromNamespaces": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/selectorMap"
+          }
+        }
+      }
+    },
+    "cilium": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "egressFqdns": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "matchName": {
+                "type": "string",
+                "maxLength": 253
+              },
+              "matchPattern": {
+                "type": "string",
+                "maxLength": 253
+              }
+            },
+            "oneOf": [
+              {
+                "required": [
+                  "matchName"
+                ]
+              },
+              {
+                "required": [
+                  "matchPattern"
+                ]
+              }
+            ]
+          }
+        }
+      }
+    },
+    "telemetry": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "otlpEndpoint": {
+          "type": "string",
+          "pattern": "^(https?://[^\\s]+)?$"
+        },
+        "environment": {
+          "type": "string",
+          "maxLength": 63
+        }
+      }
+    },
+    "janitor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "schedule": {
+          "$ref": "#/$defs/cron"
+        },
+        "timeZone": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        }
+      }
+    },
+    "serve": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        },
+        "replicas": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1
+        }
+      }
+    },
+    "mcp": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "port": {
+          "$ref": "#/$defs/port"
+        }
+      }
+    },
+    "defaults": {
+      "type": "object"
+    }
+  }
+}

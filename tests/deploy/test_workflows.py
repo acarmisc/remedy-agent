@@ -1,0 +1,121 @@
+"""GitHub workflow rules: pinned actions, least privilege, no script injection."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from tests.deploy._files import ROOT, WORKFLOWS, load_yaml, read_text
+
+WORKFLOW_FILES = sorted(WORKFLOWS.glob("*.yml"))
+USES = re.compile(
+    r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(/[A-Za-z0-9_./-]+)?@([0-9a-f]{40})$"
+)
+PIPELINE_PATTERN = re.compile(r"^[A-Za-z0-9_.\-]+$")
+
+
+def _doc(path: Path) -> dict[Any, Any]:
+    doc: dict[Any, Any] = load_yaml(path)
+    return doc
+
+
+def _jobs(path: Path) -> dict[str, dict[str, Any]]:
+    jobs: dict[str, dict[str, Any]] = _doc(path)["jobs"]
+    return jobs
+
+
+def _steps(job: dict[str, Any]) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = job.get("steps", [])
+    return steps
+
+
+def _triggers(path: Path) -> Any:
+    doc = _doc(path)
+    # PyYAML reads the bare key `on` as the boolean True.
+    return doc.get(True, doc.get("on", {}))
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_every_uses_is_pinned_to_a_full_sha(path: Path) -> None:
+    for job in _jobs(path).values():
+        for step in _steps(job):
+            uses = step.get("uses")
+            if uses is not None:
+                assert USES.fullmatch(uses), (
+                    f"{path.name}: {uses} is not pinned to a SHA"
+                )
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_workflow_and_jobs_declare_permissions(path: Path) -> None:
+    assert "permissions" in _doc(path), f"{path.name} has no top-level permissions"
+    for name, job in _jobs(path).items():
+        assert "permissions" in job, f"{path.name}:{name} has no job-level permissions"
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_run_blocks_do_not_interpolate_expressions(path: Path) -> None:
+    # An expression inside a shell script is an injection vector. Use env: instead.
+    for job in _jobs(path).values():
+        for step in _steps(job):
+            run = step.get("run")
+            if run is not None:
+                assert "${{" not in run, f"{path.name}: expression inside a run block"
+
+
+@pytest.mark.parametrize("path", WORKFLOW_FILES, ids=lambda p: p.name)
+def test_no_pull_request_target_trigger(path: Path) -> None:
+    assert "pull_request_target" not in _triggers(path), path.name
+
+
+@pytest.mark.parametrize("name", ["mirror-ecr.yml", "evals.yml"])
+def test_mirror_and_evals_are_manual_only(name: str) -> None:
+    assert set(_triggers(WORKFLOWS / name)) == {"workflow_dispatch"}
+
+
+def test_release_gate_runs_before_images_and_publish() -> None:
+    jobs = _jobs(WORKFLOWS / "release.yml")
+    assert "verify" in jobs["images"]["needs"]
+    assert set(jobs["release"]["needs"]) >= {"verify", "images", "chart"}
+
+
+def test_release_builds_both_targets_for_both_architectures() -> None:
+    text = read_text(WORKFLOWS / "release.yml")
+    assert "linux/amd64,linux/arm64" in text
+    assert "[python, rust, agentcore]" in text
+
+
+def test_mirror_uses_oidc_and_no_stored_keys() -> None:
+    text = read_text(WORKFLOWS / "mirror-ecr.yml")
+    assert "id-token: write" in text
+    assert "secrets.AWS" not in text
+
+
+def test_evals_runs_only_in_the_gated_environment() -> None:
+    assert _jobs(WORKFLOWS / "evals.yml")["evals"]["environment"] == "evals"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "release.yml"])
+def test_image_build_passes_every_pin(name: str) -> None:
+    text = read_text(WORKFLOWS / name)
+    for key in (
+        "PYTHON_IMAGE",
+        "UV_IMAGE",
+        "JAVA_IMAGE",
+        "SCANNER_IMAGE",
+        "RUST_IMAGE",
+        "RUFF_VERSION",
+    ):
+        assert f"{key}=${{{{ env.{key} }}}}" in text, f"{name} does not pass {key}"
+
+
+@pytest.mark.parametrize(
+    "recipe",
+    ["check:", "lint:", "typecheck:", "test ", "helm-lint:", "image "],
+)
+def test_justfile_has_the_gate_recipes(recipe: str) -> None:
+    text = read_text(ROOT / "justfile")
+    assert re.search(rf"^{re.escape(recipe)}", text, re.MULTILINE), recipe

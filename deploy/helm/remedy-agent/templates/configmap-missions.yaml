@@ -1,0 +1,23 @@
+{{- /*
+One key per mission. The file name is the mission name, which is the --mission argument.
+The chart checks that config.mission equals the key and that verify.isolation is sidecar.
+*/ -}}
+{{- range $name, $m := .Values.missions }}
+{{- if ne (toString $m.config.mission) $name }}
+{{- fail (printf "missions.%s.config.mission must be %q" $name $name) }}
+{{- end }}
+{{- if ne (toString (dig "verify" "isolation" "process" $m.config)) "sidecar" }}
+{{- fail (printf "missions.%s.config.verify.isolation must be \"sidecar\": repository commands run only in the workspace sidecar" $name) }}
+{{- end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "remedy.fullname" . }}-missions
+  labels:
+    {{- include "remedy.labels" . | nindent 4 }}
+data:
+  {{- range $name, $m := .Values.missions }}
+  {{ $name }}.yaml: |
+    {{- toYaml $m.config | nindent 4 }}
+  {{- end }}

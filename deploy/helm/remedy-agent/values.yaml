@@ -1,0 +1,141 @@
+# Defaults are safe: no mission runs until one is declared under `missions`, and no
+# network egress is allowed beyond DNS. See README.md for every key.
+
+image:
+  # Change to the registry that holds your build (for example a mirror in your cluster).
+  repository: ghcr.io/acarmisc/remedy-agent
+  # Prefer a digest in production. Otherwise the tag is <appVersion>-<target>.
+  digest: ""
+  tag: ""
+  # python: uv for Python target repositories. rust: rustup, clippy and rustfmt.
+  target: python
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  labels: {}
+  # Workload Identity (Azure): the annotation goes on the ServiceAccount. The pod label is
+  # added only when enabled, because the webhook may then mount the projected token into
+  # every container, including the credential-free sidecar.
+  workloadIdentity:
+    enabled: false
+    clientId: ""
+
+# Mission definitions. The key is the mission name (lowercase, max 30 characters so that
+# the CronJob name stays under the Kubernetes limit). `config` is the mission YAML, and
+# its `mission` field must equal the key. Every mission must set verify.isolation to sidecar.
+missions: {}
+#  dependency-fixer:
+#    schedule: "0 3 * * 1-5"
+#    timeZone: Europe/Rome
+#    suspend: false
+#    config:
+#      mission: dependency-fixer
+#      mode: propose
+#      sonar: {url: https://sonarqube.example.internal, project: acme_app}
+#      repo: {slug: acme/app}
+#      verify: {isolation: sidecar, build: ["make build"], test: ["make test"]}
+
+# Mission defaults (the --defaults file). Mounted as a separate ConfigMap, never inside the
+# missions directory, where every *.yaml must be a mission.
+defaults: {}
+
+# Secrets are files, never environment values. Each key listed in `keys` is mounted at
+# /etc/remedy/secrets/<KEY> (mode 0440, group fsGroup) and REMEDY_<KEY>_FILE points at it.
+secrets:
+  # A Kubernetes Secret whose data keys are the names in `keys`. Ignored with keyVault.enabled.
+  existingSecret: ""
+  keys: []
+
+keyVault:
+  # Azure Key Vault through the Secrets Store CSI driver. Files are named after the alias.
+  enabled: false
+  vaultName: ""
+  tenantId: ""
+  clientId: ""
+  # alias: the file name under /etc/remedy/secrets (a secretKey); objectName: the Key Vault secret.
+  objects: []
+  # - alias: SONAR_TOKEN
+  #   objectName: sonar-token
+
+# Pods run as two uids that share fsGroup, so both can write the workspace.
+podSecurity:
+  agentUid: 10001
+  sidecarUid: 10002
+  fsGroup: 10000
+
+sidecar:
+  # The workspace sidecar has no secrets, no token and no state. It runs commands from the
+  # mission, so it is the only container that executes repository code. Its HOME (/home/sandbox)
+  # holds tool caches, which can need several GiB: set homeSizeLimit for a bound (for example 8Gi).
+  homeSizeLimit: ""
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {cpu: "2", memory: 4Gi}
+
+resources:
+  requests: {cpu: 250m, memory: 512Mi}
+  limits: {cpu: "2", memory: 2Gi}
+
+# Job behaviour. One attempt per schedule; the mission branch lock makes reruns safe.
+# activeDeadlineSeconds must exceed the run budget (90 minutes by default). The grace period
+# gives the agent time to delete its temporary Sonar projects after SIGTERM.
+jobs:
+  activeDeadlineSeconds: 7200
+  terminationGracePeriodSeconds: 120
+  ttlSecondsAfterFinished: 86400
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  startingDeadlineSeconds: 300
+
+runtimeClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+podLabels: {}
+
+# Default deny. `egress` lists what the agent may reach (GitHub, SonarQube, the LLM endpoint).
+networkPolicy:
+  enabled: true
+  egress: []
+  # - cidr: 10.20.0.0/16
+  #   ports: [{port: 443, protocol: TCP}]
+  # Namespaces that may call serve and mcp when those are enabled.
+  ingressFromNamespaces: []
+
+# CiliumNetworkPolicy with FQDN rules. Requires Cilium. Enable it instead of CIDR egress.
+cilium:
+  enabled: false
+  egressFqdns: []
+  # - matchName: sonarqube.example.internal
+  # - matchPattern: "*.github.com"
+
+telemetry:
+  # OTLP/HTTP endpoint. Empty disables the OpenTelemetry environment variables.
+  otlpEndpoint: ""
+  environment: ""
+
+janitor:
+  # Runs `remedy janitor --mission NAME` for every mission, on its own schedule.
+  enabled: false
+  schedule: "17 4 * * *"
+  timeZone: Etc/UTC
+
+serve:
+  # HTTP API (POST /invocations, GET /ping, GET /runs/{id}). Needs API_TOKEN in secrets.keys.
+  # One replica only: run state lives in an emptyDir of each pod.
+  enabled: false
+  port: 8080
+  replicas: 1
+
+mcp:
+  # MCP over streamable HTTP. Needs API_TOKEN in secrets.keys.
+  enabled: false
+  port: 8081

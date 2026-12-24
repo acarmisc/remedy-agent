@@ -1,0 +1,62 @@
+{{- range $name, $m := .Values.missions }}
+{{- $args := list "run" "--mission" $name "--missions-dir" "/etc/remedy/missions" "--output" "/tmp/remedy-result.json" }}
+{{- if $.Values.defaults }}{{- $args = append (append $args "--defaults") "/etc/remedy/defaults/defaults.yaml" }}{{- end }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ printf "%s-%s" (include "remedy.fullname" $) $name }}
+  labels:
+    {{- include "remedy.labels" $ | nindent 4 }}
+    app.kubernetes.io/component: mission
+    remedy.io/mission: {{ $name | quote }}
+spec:
+  schedule: {{ $m.schedule | quote }}
+  timeZone: {{ $m.timeZone | default "Etc/UTC" | quote }}
+  suspend: {{ $m.suspend | default false }}
+  # A run that is still going blocks the next one: two runs on one mission would compete for
+  # the same branch and the same Sonar project.
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: {{ $.Values.jobs.startingDeadlineSeconds }}
+  successfulJobsHistoryLimit: {{ $.Values.jobs.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ $.Values.jobs.failedJobsHistoryLimit }}
+  jobTemplate:
+    metadata:
+      labels:
+        {{- include "remedy.labels" $ | nindent 8 }}
+        app.kubernetes.io/component: mission
+        remedy.io/mission: {{ $name | quote }}
+    spec:
+      # One attempt. Exit 1 means the run failed; exit 2 means the mission config is wrong.
+      # Neither is worth an automatic retry: the next schedule tries again.
+      backoffLimit: 0
+      activeDeadlineSeconds: {{ $.Values.jobs.activeDeadlineSeconds }}
+      ttlSecondsAfterFinished: {{ $.Values.jobs.ttlSecondsAfterFinished }}
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes:
+              containerName: agent
+              operator: In
+              values: [1, 2]
+          # Node drains and preemption are not the run's fault; they do not spend the attempt.
+          - action: Ignore
+            onPodConditions:
+              - type: DisruptionTarget
+                status: "True"
+      template:
+        metadata:
+          labels:
+            {{- include "remedy.selectorLabels" $ | nindent 12 }}
+            app.kubernetes.io/component: mission
+            remedy.io/mission: {{ $name | quote }}
+          {{- with $.Values.podLabels }}
+          {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with $.Values.podAnnotations }}
+          annotations:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        spec:
+          {{- include "remedy.podSpec" (dict "root" $ "component" "mission" "restartPolicy" "Never" "args" $args) | nindent 10 }}
+{{- end }}

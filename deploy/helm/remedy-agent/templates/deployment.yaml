@@ -1,0 +1,66 @@
+{{- if .Values.serve.enabled }}
+{{- include "remedy.requireApiToken" . }}
+{{- $serveArgs := list "serve" "--host" "0.0.0.0" "--port" (toString .Values.serve.port) "--missions-dir" "/etc/remedy/missions" }}
+{{- if .Values.defaults }}{{- $serveArgs = append (append $serveArgs "--defaults") "/etc/remedy/defaults/defaults.yaml" }}{{- end }}
+{{- if not .Values.missions }}
+{{- fail "serve needs at least one mission: its --missions-dir must not be empty" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "remedy.fullname" . }}-serve
+  labels:
+    {{- include "remedy.labels" . | nindent 4 }}
+    app.kubernetes.io/component: serve
+spec:
+  replicas: {{ .Values.serve.replicas }}
+  selector:
+    matchLabels:
+      {{- include "remedy.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: serve
+  template:
+    metadata:
+      labels:
+        {{- include "remedy.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: serve
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "remedy.podSpec" (dict "root" . "component" "serve" "restartPolicy" "Always" "probe" "http" "ports" (list (dict "name" "http" "port" .Values.serve.port)) "args" $serveArgs) | nindent 6 }}
+{{- end }}
+{{- if .Values.mcp.enabled }}
+{{- include "remedy.requireApiToken" . }}
+{{- $mcpArgs := list "mcp" "--transport" "http" "--host" "0.0.0.0" "--port" (toString .Values.mcp.port) "--missions-dir" "/etc/remedy/missions" }}
+{{- if .Values.defaults }}{{- $mcpArgs = append (append $mcpArgs "--defaults") "/etc/remedy/defaults/defaults.yaml" }}{{- end }}
+{{- if not .Values.missions }}
+{{- fail "mcp needs at least one mission: it reads the mission files" }}
+{{- end }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "remedy.fullname" . }}-mcp
+  labels:
+    {{- include "remedy.labels" . | nindent 4 }}
+    app.kubernetes.io/component: mcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "remedy.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: mcp
+  template:
+    metadata:
+      labels:
+        {{- include "remedy.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: mcp
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- include "remedy.podSpec" (dict "root" . "component" "mcp" "restartPolicy" "Always" "probe" "tcp" "ports" (list (dict "name" "mcp" "port" .Values.mcp.port)) "args" $mcpArgs) | nindent 6 }}
+{{- end }}

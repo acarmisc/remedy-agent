@@ -102,7 +102,7 @@ class Run:
     telemetry: Telemetry
     matches: GlobMatch
     run_commands: CheckCommands
-    make_tools: Callable[[Workspace], Tools]
+    make_tools: Callable[[Mission, Workspace], Tools]
     narrow: Callable[[Mission, str], Mission | None] = lambda mission, _sha: mission
     cancel: threading.Event = field(default_factory=threading.Event)
     now: Callable[[], datetime] = lambda: datetime.now(UTC)
@@ -187,7 +187,8 @@ class Run:
             return
         failures: list[Outcome] = []
         with host.checkout(state.base_sha) as workspace:
-            tools = self.make_tools(workspace)
+            # The mission may have been narrowed since the run was set up.
+            tools = self.make_tools(self.mission, workspace)
             try:
                 self._prepare(tools, workspace, state.budget)
                 for item in state.groups:
@@ -278,7 +279,7 @@ class Run:
             check = self._commands(name, commands, tools.runner, budget)
             if check.status is CheckStatus.FAILED:
                 raise RemedyError(
-                    f"{name} fails on the untouched base branch:\n{check.detail}"
+                    f"{name} fails on the untouched base branch: {check.detail}"
                 )
         dirty = [c.path for c in workspace.changes()]
         if dirty:
@@ -338,15 +339,24 @@ class Run:
                     break
                 feedback, previous = f"[attempt] {fixed.summary}", ""
                 continue
-            verification = self._verify(tools, workspace, item, budget)
+            candidate = workspace.diff()
+            verification = self._verify(tools, workspace, item, budget, candidate)
             if verification.failure is None:
                 return self._propose(
-                    host, budget, workspace, item, rules, fixed, verification, attempt
+                    host,
+                    budget,
+                    workspace,
+                    item,
+                    rules,
+                    fixed,
+                    verification,
+                    attempt,
+                    candidate,
                 )
             reason, detail = verification.failure, verification.feedback
             if reason in _ENDS_GROUP:
                 break
-            feedback, previous = verification.feedback, workspace.diff()
+            feedback, previous = verification.feedback, candidate
         return Outcome(
             group=item,
             status="failed",
@@ -371,7 +381,12 @@ class Run:
         return model.default if number == 1 else model.escalation or model.default
 
     def _verify(
-        self, tools: Tools, workspace: Workspace, item: IssueGroup, budget: RunBudget
+        self,
+        tools: Tools,
+        workspace: Workspace,
+        item: IssueGroup,
+        budget: RunBudget,
+        candidate: str,
     ) -> Verification:
         if not workspace.changes():
             check = CheckResult(
@@ -381,7 +396,6 @@ class Run:
         checks = [tools.check_policy(item, workspace)]
         if checks[0].status is not CheckStatus.PASSED:
             return Verification(checks=tuple(checks), failure=StopReason.POLICY)
-        approved = workspace.diff()
         verify = self.mission.verify
         for name, commands, failure in (
             ("build", verify.build, StopReason.BUILD),
@@ -394,7 +408,7 @@ class Run:
                     checks=tuple(checks), failure=self._why(failure, budget)
                 )
         # What gets committed must be what the policy approved.
-        if workspace.diff() != approved:
+        if workspace.diff() != candidate:
             checks.append(
                 CheckResult(
                     name="unchanged by checks",
@@ -458,6 +472,7 @@ class Run:
         fixed: FixResult,
         verification: Verification,
         attempts: int,
+        approved_diff: str,
     ) -> Outcome:
         outcome = Outcome(
             group=item,
@@ -499,6 +514,7 @@ class Run:
                     commit_message=pr_text.commit_message(
                         item, rules, self.run_id, self.mission.mission
                     ),
+                    approved_diff=approved_diff,
                 )
         except BranchExistsError:
             return outcome.model_copy(

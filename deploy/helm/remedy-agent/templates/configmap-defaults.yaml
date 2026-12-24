@@ -1,0 +1,11 @@
+{{- if .Values.defaults }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "remedy.fullname" . }}-defaults
+  labels:
+    {{- include "remedy.labels" . | nindent 4 }}
+data:
+  defaults.yaml: |
+    {{- toYaml .Values.defaults | nindent 4 }}
+{{- end }}

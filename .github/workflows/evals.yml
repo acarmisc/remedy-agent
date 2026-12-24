@@ -1,0 +1,56 @@
+name: evals
+
+# Manual only. Calls a paid LLM, so it runs in the `evals` environment, which holds the key and
+# can require approval. The spend cap is passed to the eval runner, which must stop at it.
+
+on:
+  workflow_dispatch:
+    inputs:
+      spend_cap_usd:
+        description: "Stop the evals when the estimated spend reaches this amount (USD)"
+        required: true
+        default: "5"
+        type: string
+
+permissions: {}
+
+jobs:
+  evals:
+    name: run evals
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    environment: evals
+    permissions:
+      contents: read
+    env:
+      SPEND_CAP: ${{ inputs.spend_cap_usd }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Validate the spend cap
+        run: |
+          set -euo pipefail
+          if [[ ! "$SPEND_CAP" =~ ^[0-9]+(\.[0-9]{1,2})?$ ]]; then
+            echo "::error::spend cap must be a plain amount such as 5 or 2.50"; exit 1
+          fi
+          if awk "BEGIN { exit !($SPEND_CAP > 50) }"; then
+            echo "::error::spend cap above 50 USD needs a change to this workflow"; exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+
+      - name: Install just
+        uses: extractions/setup-just@dd310ad5a97d8e7b41793f8ef055398d51ad4de6 # v2.0.0
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Run the evals
+        env:
+          LLM_API_KEY: ${{ secrets.LLM_API_KEY }}
+          REMEDY_EVAL_USD_CAP: ${{ env.SPEND_CAP }}
+        run: just evals "$REMEDY_EVAL_USD_CAP"

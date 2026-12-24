@@ -1,0 +1,20 @@
+# Smallest useful values: one mission, secrets from an existing Kubernetes Secret.
+image:
+  repository: change-registry.example.com/remedy-agent
+  target: python
+secrets:
+  existingSecret: remedy-agent-secrets
+  keys: [SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_TOKEN, LLM_API_KEY]
+missions:
+  smoke:
+    schedule: "0 6 * * *"
+    config:
+      mission: smoke
+      mode: report
+      sonar:
+        url: https://sonarqube.CHANGE.internal
+        project: CHANGE_project_key
+      repo:
+        slug: CHANGE-org/CHANGE-repo
+      verify:
+        isolation: sidecar
