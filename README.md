@@ -60,7 +60,8 @@ remedy config explain --mission NAME --missions-dir DIR   # each value and where
 
 ## Run it
 
-- **Kubernetes and AKS:** [Helm chart](deploy/helm/remedy-agent/README.md)
+- **Kubernetes, step by step:** [guide](docs/deploy.md) with plain [manifests](deploy/kubernetes)
+- **Helm:** [chart](deploy/helm/remedy-agent/README.md), with examples for AKS and GKE
 - **Bedrock AgentCore:** [CloudFormation template](deploy/agentcore/README.md)
 - **HTTP and MCP:** `remedy serve`. `POST /invocations` with `{"mission": "NAME"}`, then
   `GET /runs/{id}`. MCP clients connect to `/mcp` to list missions, start runs and read results

@@ -1,0 +1,126 @@
+# Two containers. `agent` holds the secrets and never runs repository code. `workspace` runs
+# the build and test commands and holds nothing. They share only `work` and `socket`.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: remedy
+spec:
+  schedule: "0 3 * * 1-5"
+  timeZone: Europe/Rome
+  # Runs only when you start it by hand. Set to false when you trust it.
+  suspend: true
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 300
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # Exit 1: the run failed. Exit 2: the mission is wrong. The next schedule tries again.
+      backoffLimit: 0
+      # More than budget.minutes_per_run of the mission, which is 90 by default.
+      activeDeadlineSeconds: 7200
+      ttlSecondsAfterFinished: 86400
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes: {containerName: agent, operator: In, values: [1, 2]}
+          - action: Ignore
+            onPodConditions:
+              - {type: DisruptionTarget, status: "True"}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: remedy-agent
+        spec:
+          restartPolicy: Never
+          serviceAccountName: remedy
+          automountServiceAccountToken: false
+          shareProcessNamespace: false
+          # Time to delete the temporary Sonar project after a stop.
+          terminationGracePeriodSeconds: 120
+          securityContext:
+            runAsNonRoot: true
+            fsGroup: 10000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile: {type: RuntimeDefault}
+          initContainers:
+            - name: workspace
+              image: ghcr.io/acarmisc/remedy-agent
+              restartPolicy: Always
+              command: [tini, --, sh, -c, 'umask 0002 && exec remedy "$@"', remedy-entry]
+              args:
+                - workspace
+                - --socket
+                - /run/remedy/workspace.sock
+                - --root
+                - /work
+                - --home
+                - /home/sandbox
+              env:
+                - {name: HOME, value: /home/sandbox}
+                - {name: REMEDY_WORK_DIR, value: /work}
+              startupProbe:
+                exec:
+                  command: [sh, -c, test -S /run/remedy/workspace.sock]
+                periodSeconds: 2
+                failureThreshold: 30
+              # GKE Autopilot gives 1 GiB of disk to a container that asks for nothing.
+              resources:
+                requests: {cpu: "1", memory: 4Gi, ephemeral-storage: 6Gi}
+                limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 6Gi}
+              securityContext:
+                runAsUser: 10002
+                runAsGroup: 10002
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: socket, mountPath: /run/remedy}
+                - {name: sandbox-home, mountPath: /home/sandbox}
+                - {name: sandbox-tmp, mountPath: /tmp}
+          containers:
+            - name: agent
+              image: ghcr.io/acarmisc/remedy-agent
+              command: [tini, --, sh, -c, 'umask 0002 && exec remedy "$@"', remedy-entry]
+              args:
+                - run
+                - --mission
+                - main
+                - --missions-dir
+                - /etc/remedy/missions
+                - --output
+                - /tmp/remedy-result.json
+              env:
+                - {name: HOME, value: /tmp}
+                - {name: REMEDY_WORK_DIR, value: /work}
+                - {name: REMEDY_STATE_DIR, value: /var/lib/remedy}
+                - {name: REMEDY_SONAR_TOKEN_FILE, value: /etc/remedy/secrets/SONAR_TOKEN}
+              resources:
+                requests: {cpu: 500m, memory: 2Gi, ephemeral-storage: 3Gi}
+                limits: {cpu: "2", memory: 2Gi, ephemeral-storage: 3Gi}
+              securityContext:
+                runAsUser: 10001
+                runAsGroup: 10001
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities: {drop: [ALL]}
+              volumeMounts:
+                - {name: work, mountPath: /work}
+                - {name: socket, mountPath: /run/remedy}
+                - {name: state, mountPath: /var/lib/remedy}
+                - {name: agent-tmp, mountPath: /tmp}
+                - {name: missions, mountPath: /etc/remedy/missions, readOnly: true}
+                - {name: secrets, mountPath: /etc/remedy/secrets, readOnly: true}
+          volumes:
+            - {name: work, emptyDir: {}}
+            - {name: socket, emptyDir: {}}
+            - {name: sandbox-home, emptyDir: {}}
+            - {name: sandbox-tmp, emptyDir: {sizeLimit: 2Gi}}
+            - {name: state, emptyDir: {}}
+            - {name: agent-tmp, emptyDir: {sizeLimit: 1Gi}}
+            - name: missions
+              configMap: {name: remedy-missions}
+            - name: secrets
+              # 0440: readable by the agent through fsGroup, never by everyone.
+              secret: {secretName: remedy-agent-secrets, defaultMode: 288}

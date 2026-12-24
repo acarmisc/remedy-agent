@@ -1,0 +1,37 @@
+# Nothing comes in. Out: DNS and HTTPS. Repository code runs in this pod, so keep it tight.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: remedy
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: remedy-agent
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        # GKE: NodeLocal DNSCache, and the metadata server that answers for Cloud DNS. Only
+        # port 53, so the credentials it serves on other ports stay out of reach.
+        - ipBlock: {cidr: 169.254.20.10/32}
+        - ipBlock: {cidr: 169.254.169.254/32}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports:
+        - {port: 443, protocol: TCP}
+    # SonarQube on another port, for example 9000: add a rule like the one above.
+    # SonarQube in this cluster: ipBlock may not match pods, so select them.
+    # - to:
+    #     - namespaceSelector:
+    #         matchLabels: {kubernetes.io/metadata.name: sonarqube}
+    #   ports:
+    #     - {port: 9000, protocol: TCP}

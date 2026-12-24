@@ -1,0 +1,21 @@
+# Fixes issues and opens draft pull requests. Needs all four secrets.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: remedy
+resources:
+  - ../base
+configMapGenerator:
+  - name: remedy-missions
+    files: [main.yaml]
+patches:
+  - target: {kind: CronJob, name: remedy}
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value: {name: REMEDY_SONAR_SCAN_TOKEN_FILE, value: /etc/remedy/secrets/SONAR_SCAN_TOKEN}
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value: {name: REMEDY_GITHUB_TOKEN_FILE, value: /etc/remedy/secrets/GITHUB_TOKEN}
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value: {name: REMEDY_LLM_API_KEY_FILE, value: /etc/remedy/secrets/LLM_API_KEY}

@@ -18,6 +18,7 @@ docs
 evals
 tests
 deploy/helm
+deploy/kubernetes
 deploy/agentcore
 !deploy/agentcore/entry.sh
 deploy/trivyignore.yaml

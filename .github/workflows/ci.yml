@@ -51,7 +51,7 @@ jobs:
       - name: Helm lint, render and validate every example
         env:
           KUBECONFORM: docker run --rm -i ghcr.io/yannh/kubeconform:v0.6.7
-        run: just helm-lint
+        run: just helm-lint kustomize-lint
 
       - name: Lint workflows
         run: just actionlint

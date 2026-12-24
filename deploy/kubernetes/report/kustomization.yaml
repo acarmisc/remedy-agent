@@ -1,0 +1,9 @@
+# Read only: lists the issues the agent would take. Needs only the SONAR_TOKEN secret.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: remedy
+resources:
+  - ../base
+configMapGenerator:
+  - name: remedy-missions
+    files: [main.yaml]

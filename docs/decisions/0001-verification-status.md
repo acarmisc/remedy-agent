@@ -11,7 +11,7 @@ the AgentCore entry script.
 
 **Verified by CI on GitHub, on every push.** Both images build on amd64 and on arm64 without emulation.
 Each is started there, its tools run, and it is scanned for known vulnerabilities. The Helm chart passes
-`helm lint`, and every example renders to valid Kubernetes objects.
+`helm lint`, and every example renders to valid Kubernetes objects. So do the plain manifests.
 
 **Not verified.** Nothing below has run once:
 
@@ -20,6 +20,7 @@ Each is started there, its tools run, and it is scanned for known vulnerabilitie
 | A real SonarQube, above all matching issues between two scans on Community Build | One mission in `report`, then `propose` with `max_issues_per_run: 1` |
 | A real GitHub repository and GitHub App | Same run, on a sandbox repository |
 | Fix quality with a real model | `just evals`, then review the first 20 pull requests |
+| A GKE cluster, with the plain manifests | Follow `docs/deploy.md` |
 | AKS with Workload Identity and Key Vault | Install with `values-examples/aks.yaml` |
 | AgentCore, its Scheduler target and the two-user entry script there | Deploy the template in a test account |
 | The Collector configuration and the metric names in the dashboard | Start the Collector and compare |

@@ -1,0 +1,16 @@
+# Runs no repository code, calls no model and opens no pull request.
+mission: main
+mode: report
+
+sonar:
+  url: https://sonarqube.example.com      # CHANGE
+  project: my_project_key                 # CHANGE
+
+repo:
+  slug: my-org/my-repo                    # CHANGE
+  base: main
+
+select:
+  rules:
+    # An empty list selects nothing.
+    allow: ["python:*", "javascript:*", "typescript:*"]

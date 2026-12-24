@@ -10,7 +10,7 @@ actionlint_image := "rhysd/actionlint:1.7.7"
 default: check
 
 # Offline gate: no registry, no upstream download. Same commands as AGENTS.md.
-check: lint typecheck test helm-lint
+check: lint typecheck test helm-lint kustomize-lint
 
 lint:
     uv run ruff check .
@@ -35,6 +35,14 @@ helm-lint:
     for f in "$chart"/values-examples/*.yaml; do
       helm lint "$chart" -f "$f" >/dev/null
       helm template remedy "$chart" -f "$f" | {{ kubeconform }} -strict -summary -ignore-missing-schemas -kubernetes-version 1.30.0
+    done
+
+# The manifests for people who do not use Helm.
+kustomize-lint:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    for name in report propose; do
+      kubectl kustomize "deploy/kubernetes/$name" | {{ kubeconform }} -strict -summary -kubernetes-version 1.30.0
     done
 
 actionlint:

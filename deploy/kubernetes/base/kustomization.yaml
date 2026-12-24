@@ -1,0 +1,13 @@
+# Do not apply this folder: it has no mission. Apply ../report or ../propose.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: remedy
+resources:
+  - namespace.yaml
+  - serviceaccount.yaml
+  - networkpolicy.yaml
+  - cronjob.yaml
+images:
+  # One place to change the version, or to point at your own registry with newName.
+  - name: ghcr.io/acarmisc/remedy-agent
+    newTag: 0.0.1-runtime

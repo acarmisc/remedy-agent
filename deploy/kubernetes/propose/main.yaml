@@ -1,0 +1,31 @@
+# One issue, one draft pull request. Widen it only after you have reviewed the first ones.
+# Every option: schemas/mission.schema.json
+mission: main
+mode: propose
+
+sonar:
+  url: https://sonarqube.example.com      # CHANGE
+  project: my_project_key                 # CHANGE
+
+repo:
+  slug: my-org/my-repo                    # CHANGE: start with a test repository
+  base: main
+
+select:
+  rules:
+    allow: ["typescript:S1128"]           # CHANGE: a rule that `report` listed
+  max_issues_per_run: 1
+
+verify:
+  # The commands your CI runs. They must pass on the base branch, or the run stops.
+  setup: ["npm ci --no-audit --no-fund"]  # Python: ["uv sync --frozen"]
+  build: ["npx --no-install tsc --noEmit"]  # Python: []
+  test: ["npm test"]                      # Python: ["uv run pytest -q"]
+
+model:
+  provider: litellm                       # or openai_compatible, bedrock
+  base_url: https://litellm.example.com/v1  # CHANGE
+  default: my-model                       # CHANGE
+
+delivery:
+  max_open_prs: 1
