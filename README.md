@@ -74,7 +74,7 @@ either language or both. `<version>-agentcore` is the same for AgentCore.
 ## What it knows about a rule
 
 For each issue group the model gets notes on exactly those rules: the correct fix, the obvious fix that
-breaks something, and when to decline. They cover over 200 Python rules and over 250 JavaScript and
+breaks something, and when to decline. They cover over 200 Python rules and over 200 JavaScript and
 TypeScript rules in [playbook](src/remedy/fixers/playbook/). It also gets the versions your project
 declares, so it does not write syntax that your Python, Node.js or TypeScript lacks. Add your own notes
 with `fix.playbooks`.

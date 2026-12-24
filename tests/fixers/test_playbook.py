@@ -20,7 +20,7 @@ SECTION = re.compile(r"^## (.*)$", re.M)
 def test_only_the_sections_of_the_group_are_included() -> None:
     notes = expert_notes(["typescript:S6582", "javascript:S6606"])
     assert notes.count("# Language") == 1
-    assert SECTION.findall(notes) == ["S6582", "S6606 S6644"]
+    assert SECTION.findall(notes) == ["S6582", "S6606"]
 
 
 def test_an_unknown_rule_still_gets_the_language_notes() -> None:

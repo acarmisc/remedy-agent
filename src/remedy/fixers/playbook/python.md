@@ -31,8 +31,14 @@ Guard clauses first, then one extracted helper per nested block, named by purpos
 ## S3358
 Use `if`/`elif` statements or a small function. Keep the evaluation lazy: a dictionary lookup evaluates every value.
 
-## S1871 S3923 S4144 S1862
+## S1871 S3923
 Identical branches are often a copy-paste bug. If the surrounding names suggest that one branch should differ, decline and say so. Otherwise join the conditions with `or`, without passing over a branch in between.
+
+## S1862
+The second branch can never run. Find the condition that was meant, from its body and the neighbours. If it is not evident, decline: deleting the branch hides the bug.
+
+## S4144
+Let one function call the other, or delete a private one and update its callers. Two public names that agree by chance today stay: decline.
 
 ## S108 S1186 S2772
 An empty body needs its reason, not a `pass`. Write a comment that states a fact you verified, or raise `NotImplementedError` only if nobody calls it. Abstract methods and protocol stubs may be `...` or a docstring.
@@ -44,7 +50,7 @@ Raise the closest existing exception of the project or a built-in one (`ValueErr
 Catch the narrow type. If the handler must be broad, add a clause that re-raises first: `except asyncio.CancelledError: raise`, or do the cleanup and end with a bare `raise`. Bare `except:` becomes `except Exception:` only where swallowing interrupts was not the point.
 
 ## S1143 S5704 S5706
-`return`, `break` or `continue` in `finally` discards the exception in flight. Move it after the `try` statement. This makes hidden errors visible: say so in the summary. In `__exit__`, return False or nothing instead of re-raising.
+`return`, `break` or `continue` in `finally` discards the exception in flight. Move it after the `try` statement. This makes hidden errors visible: say so in the summary. In `__exit__`, return False or nothing instead of re-raising. A bare `raise` in `finally` fails when no exception is active: move it into an `except` clause.
 
 ## S5713 S1045
 Order handlers from subclass to superclass. `IOError`, `EnvironmentError` and `socket.error` are `OSError`; `asyncio.TimeoutError` is `TimeoutError` only since 3.11, so on older versions both are needed.
@@ -86,13 +92,13 @@ Delete commented-out code. Keep prose, examples, doctests, type comments and lic
 Never delete a TODO to close the issue. Do the task if it is small and clear, otherwise decline.
 
 ## S5843 S5852 S8786
-Backtracking explodes when two adjacent or nested quantifiers can match the same text: `(\w+\s?)*`, `.*.*=`, `(a|a)*`. Make each character match in one way only: `\w+(?:\s\w+)*`, or a negated class such as `[^"]*`. Possessive quantifiers and atomic groups need 3.11. Prefer string methods where they do the job. The new pattern must accept and reject the same inputs: try edge cases (empty, trailing separator, newline) against both.
+Backtracking explodes when two adjacent or nested quantifiers can match the same text: `(\w+\s?)*`, `.*.*=`, `(a|a)*`. Make each character match in one way only: `(\w+\s?)*` accepts the same text as `(?:\w+(?:\s\w+)*\s?)?`, and a negated class such as `[^"]*` replaces `.*?`. Possessive quantifiers and atomic groups need 3.11. Prefer string methods where they do the job. The new pattern must accept and reject the same inputs: try edge cases (empty, trailing separator, newline) against both.
 
-## S5850 S6035 S5869 S6397 S6353 S6326 S6331 S6396 S6395 S5361
+## S5850 S6035 S5869 S6397 S6353 S6326 S6331 S6396 S5361
 `^a|b$` means `(^a)|(b$)`: group as `^(?:a|b)$` only if that was meant. `\d` and `\w` match Unicode digits and letters in `str` patterns, so `[0-9]` to `\d` widens the match unless `re.ASCII` is set. Capturing to non-capturing groups renumbers references and changes `findall`, `split` and `groups()`. `re.sub` to `str.replace` needs a pattern with no metacharacters and a replacement with no backslash.
 
 ## S6903 S6882 S6887 S6890
-`utcnow()` becomes `datetime.now(timezone.utc)`, which is aware. Comparing or subtracting naive and aware values raises `TypeError`, and `isoformat()` gains `+00:00`. Follow the value to every comparison, column and serializer. Change all of them or decline. `pytz` zones need `localize()`, never `tzinfo=`; `zoneinfo` accepts `tzinfo=`.
+`utcnow()` becomes `datetime.now(timezone.utc)`, which is aware. Ordering or subtracting naive and aware values raises `TypeError`, `==` between them is silently False, and `isoformat()` gains `+00:00`. Follow the value to every comparison, column and serializer. Change all of them or decline. `pytz` zones need `localize()`, never `tzinfo=`; `zoneinfo` accepts `tzinfo=`.
 
 ## S7483 S7484 S7486 S7487 S7488 S7489 S7493 S7499 S7501
 Never block the event loop. `time.sleep` becomes `await asyncio.sleep`, `requests` becomes the async client the project already has, file and process work goes to `asyncio.to_thread` (3.9) or the asyncio equivalent. Use what the project uses: anyio, trio and asyncio do not mix. A new await point lets other tasks run: check shared state between read and write.
@@ -106,20 +112,20 @@ Dropping `async` makes every `await f()` fail, and overrides, routes and fixture
 ## S7492 S7494 S7496 S7498 S7500 S7504 S7505 S7506 S7508 S7510 S7511 S7512 S7516 S7517 S7519
 Mechanical, with these exceptions. Keep `list(d)` or `list(d.items())` when the loop adds or removes entries. `any([...])` to a generator stops at the first hit, which skips later side effects. `dict.fromkeys(keys, [])` shares one list. `sorted(x, reverse=True)` keeps the order of equal items, reversing afterwards does not. `set` loses order.
 
-## S8494 S8495 S8500 S8504
-Follow the class or function contract. Defining `__eq__` sets `__hash__` to None: check use in sets and as dictionary keys.
+## S8500
+Defining `__eq__` sets `__hash__` to None: check use in sets and as dictionary keys.
 
 ## S8508 S8516 S8518 S8519 S8520 S8521
 `itertools.groupby` groups are consumed with the outer iterator: use `list(group)` before moving on. `next(iter(x))` raises `StopIteration`, not `IndexError`, on empty input: inside a generator that becomes `RuntimeError`.
 
-## S8572 S7632
+## S8572
 `logging.exception(msg)` only inside a handler. It already adds the traceback: drop `exc_info=True` and the exception from the message.
 
 ## S2208
 Replace `*` with the names used. Check that nobody imports them through this module.
 
 ## S6660 S6659 S8513
-`type(x) == T` to `isinstance(x, T)` starts to accept subclasses: `bool` is an `int`, `datetime` is a `date`. If the exact type was the point, use `type(x) is T`. `x[:n] == "ab"` equals `startswith` only when `n` is the length of the text.
+`type(x) == T` to `isinstance(x, T)` starts to accept subclasses: `bool` is an `int`, `datetime` is a `date`. If the exact type was the point, use `type(x) is T`. `x[:n] == "ab"` equals `x.startswith("ab")` only when `n` is 2, the length of the literal; any other `n` may be a bug.
 
 ## S6546 S6792 S6794 S6795 S6796
 Needs the right Python version. `Union` read at run time (Pydantic, dataclass tools, `cast`) needs 3.10 for `|`, even with `from __future__ import annotations`. `type X = ...` creates a lazy alias object, not the type: `isinstance(x, X)` breaks.
