@@ -1,0 +1,68 @@
+[project]
+name = "remedy-agent"
+version = "0.1.0"
+description = "Autonomous agent that fixes SonarQube issues, verifies each fix and opens draft GitHub PRs"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = [
+    "strands-agents[openai,otel]>=1.71,<1.72",
+    "strands-harness>=0.8,<0.9",
+    "mcp>=1.20",
+    "pydantic>=2.8",
+    "pyyaml>=6.0",
+    "httpx>=0.27",
+    "pyjwt[crypto]>=2.9",
+    "starlette>=0.40",
+    "uvicorn>=0.30",
+    "typer>=0.12",
+    "opentelemetry-api>=1.27",
+    "opentelemetry-sdk>=1.27",
+    "opentelemetry-exporter-otlp-proto-http>=1.27",
+]
+
+[project.scripts]
+remedy = "remedy.entrypoints.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "respx>=0.21",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-pyyaml",
+    "jsonschema>=4.23",
+    "types-jsonschema",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/remedy"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+extend-exclude = ["evals/fixtures", ".agents"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "UP", "B", "SIM", "RUF", "S"]
+ignore = ["S603", "S607"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+mypy_path = "src"
+explicit_package_bases = true
+exclude = ["evals/fixtures/"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = ["integration: needs a real SonarQube (REMEDY_IT_SONAR_URL)"]
