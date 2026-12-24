@@ -113,7 +113,8 @@ class Run:
             try:
                 self._execute(state)
             except RemedyError as exc:
-                log.error("run failed: %s", exc)
+                # Details can quote repository output; they belong in the result only.
+                log.error("run failed: %s", str(exc).partition("\n")[0])
                 state.fail(str(exc))
             except Exception as exc:
                 log.exception("run failed unexpectedly")

@@ -132,7 +132,9 @@ class VerifyConfig(Section):
         default_factory=dict, description="Extra sonar.* analysis properties"
     )
     temp_project_prefix: str = Field(default="tmp-remedy-", min_length=4)
-    command_timeout_seconds: float = Field(default=900, gt=0)
+    command_timeout_seconds: float = Field(
+        default=900, gt=0, le=7200, description="For all commands of one stage"
+    )
     scan_timeout_seconds: float = Field(default=1800, gt=0)
     isolation: Literal["process", "uid", "sidecar"] = "process"
     sandbox_uid: int = Field(default=10002, ge=1000)

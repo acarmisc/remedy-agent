@@ -594,7 +594,9 @@
         },
         "command_timeout_seconds": {
           "default": 900,
+          "description": "For all commands of one stage",
           "exclusiveMinimum": 0,
+          "maximum": 7200,
           "title": "Command Timeout Seconds",
           "type": "number"
         },

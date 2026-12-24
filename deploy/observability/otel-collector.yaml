@@ -1,0 +1,54 @@
+# OpenTelemetry Collector for remedy-agent.
+# Traces go to Langfuse over OTLP/HTTP. Metrics go through deltatocumulative (the agent
+# sends counters as deltas so that a restarted job does not reset a series), then to a
+# Prometheus scrape endpoint. Secrets come from the environment, never from this file.
+extensions:
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+      http:
+        endpoint: 0.0.0.0:4318
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    timeout: 5s
+    send_batch_size: 512
+  # Runs are hours or days apart. With the 5 minute default every run would start a new
+  # series, whose first sample Prometheus' increase() ignores. Longer than the longest
+  # gap between runs of one mission.
+  deltatocumulative:
+    max_stale: 192h
+
+exporters:
+  otlphttp/langfuse:
+    # Base path; the exporter appends /v1/traces. US cloud: https://us.cloud.langfuse.com/api/public/otel
+    endpoint: ${env:LANGFUSE_OTLP_ENDPOINT}
+    headers:
+      Authorization: Bearer ${env:LANGFUSE_SECRET_KEY}
+      langfuse-project-id: ${env:LANGFUSE_PROJECT_ID}
+      x-langfuse-ingestion-version: "4"
+  prometheus:
+    endpoint: 0.0.0.0:8889
+    # Same reason: keep exposing the last value between runs (default 5m).
+    metric_expiration: 192h
+
+service:
+  extensions: [health_check]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, batch]
+      exporters: [otlphttp/langfuse]
+    metrics:
+      receivers: [otlp]
+      processors: [memory_limiter, deltatocumulative, batch]
+      exporters: [prometheus]

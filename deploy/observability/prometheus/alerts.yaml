@@ -1,0 +1,32 @@
+groups:
+  - name: remedy-agent
+    rules:
+      - alert: RemedyNoSuccessfulRun
+        expr: time() - remedy_last_success_seconds > 26 * 3600
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "No successful remedy run for {{ $labels.mission }} in over 26 hours"
+      - alert: RemedyCostSpike
+        expr: sum by (mission) (increase(remedy_llm_cost_USD_total[1h])) > 10
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "remedy spent more than 10 USD in the last hour ({{ $labels.mission }})"
+      - alert: RemedyHighFailureRatio
+        expr: |
+          sum by (mission) (increase(remedy_runs_total{status="failed"}[1d]))
+            /
+          clamp_min(sum by (mission) (increase(remedy_runs_total[1d])), 1)
+            > 0.5
+          and sum by (mission) (increase(remedy_runs_total[1d])) >= 3
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "More than half of remedy runs failed over the last day ({{ $labels.mission }})"
+      - alert: RemedyTooManyPolicyStops
+        expr: sum by (mission) (increase(remedy_stops_total{reason="policy"}[1h])) > 5
+        for: 5m
+        labels: {severity: info}
+        annotations:
+          summary: "Many policy stops in one hour; check the mission's rules ({{ $labels.mission }})"

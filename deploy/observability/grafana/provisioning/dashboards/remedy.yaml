@@ -1,0 +1,7 @@
+apiVersion: 1
+providers:
+  - name: remedy
+    folder: remedy-agent
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards
