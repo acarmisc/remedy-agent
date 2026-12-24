@@ -12,7 +12,7 @@ from remedy.core.models import (
     RunResult,
     StopReason,
 )
-from remedy.core.ports import RemedyError, Workspace
+from remedy.core.ports import RemedyError, VerifierUnavailableError, Workspace
 from remedy.core.run import Run, Tools
 from tests.core import fakes as f
 
@@ -305,3 +305,14 @@ def test_repository_can_opt_out() -> None:
     result = world.run()
     assert result.ok
     assert result.groups == ()
+
+
+def test_broken_scans_end_the_run() -> None:
+    issues = [f.issue(1), f.issue(2, rule="python:S1128")]
+    world = World(issues=issues)
+    assert world.sonar is not None
+    world.sonar.script = [VerifierUnavailableError("server down")]
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["failed", "skipped"]
+    assert not result.ok
+    assert len(world.fixer.requests) == 1

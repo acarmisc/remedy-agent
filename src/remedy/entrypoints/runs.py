@@ -23,7 +23,7 @@ from remedy.config.loader import load_mission, load_missions
 from remedy.config.models import Mode
 from remedy.core.ports import RemedyError
 
-RUN_ID: Final = re.compile(r"^[0-9]{8}T[0-9]{6}-[0-9a-f]{8}$")
+RUN_ID: Final = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
 _KEEP: Final = 50
 _STOP_SECONDS: Final = 10
 
@@ -40,7 +40,7 @@ class UnknownError(RemedyError):
 
 
 def new_run_id() -> str:
-    return f"{datetime.now(UTC):%Y%m%dT%H%M%S}-{secrets.token_hex(4)}"
+    return f"{datetime.now(UTC):%Y%m%d-%H%M%S}-{secrets.token_hex(4)}"
 
 
 @dataclass(frozen=True)

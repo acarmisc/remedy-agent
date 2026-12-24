@@ -147,7 +147,7 @@ def test_finished_and_crashed_runs(runs: RunManager, launcher: Launcher) -> None
     assert runs.get(finished).status == "finished"
 
 
-@pytest.mark.parametrize("run_id", ["../x", "", "20261224T000000-deadbeef", "a/b"])
+@pytest.mark.parametrize("run_id", ["../x", "", "20261224-000000-deadbeef", "a/b"])
 def test_unknown_run_ids(runs: RunManager, run_id: str) -> None:
     with pytest.raises(UnknownError):
         runs.get(run_id)

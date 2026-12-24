@@ -34,6 +34,10 @@ class BranchExistsError(RemedyError):
     """Another run already claimed this branch."""
 
 
+class VerifierUnavailableError(RemedyError):
+    """Scans stopped working. No other group can be verified, so the run ends."""
+
+
 class IssueSource(Protocol):
     """Read side of SonarQube."""
 

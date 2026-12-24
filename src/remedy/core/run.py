@@ -38,6 +38,7 @@ from remedy.core.ports import (
     RemedyError,
     SonarVerifier,
     Telemetry,
+    VerifierUnavailableError,
     Workspace,
 )
 from remedy.core.select import GlobMatch, group, known_issues, select
@@ -226,6 +227,8 @@ class Run:
             try:
                 outcome = self._group(host, state.budget, tools, workspace, item)
             except RemedyError as exc:
+                if isinstance(exc, VerifierUnavailableError):
+                    state.fail(str(exc))
                 log.warning("group %s failed: %s", item.id, exc)
                 outcome = Outcome(
                     group=item,
