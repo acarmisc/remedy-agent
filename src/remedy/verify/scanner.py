@@ -29,7 +29,13 @@ from remedy.core.ports import RemedyError
 log = logging.getLogger(__name__)
 
 MAX_PROPERTIES_BYTES = 256 * 1024
-MAX_OUTPUT_BYTES = 64 * 1024
+MAX_OUTPUT_BYTES = 8 * 1024 * 1024
+MAX_UNPARSED_CHARS = 300
+# How the Python, Java, JavaScript, PHP, Kotlin, Go, XML and IaC analyzers say it.
+_UNPARSED = re.compile(
+    r"\b(?:unable to|failed to|cannot|could not) (?:parse|analy[sz]e)\b.*",
+    re.IGNORECASE,
+)
 TASK_POLL_SECONDS = 2.0
 _ENV_PASSTHROUGH = (
     "PATH",
@@ -103,6 +109,8 @@ MANDATORY_KEYS = frozenset(
         "sonar.rust.clippy.enabled",
         "sonar.qualitygate.wait",
         "sonar.branch.name",
+        # A higher level would hide the files that Sonar could not parse.
+        "sonar.log.level",
         "project.settings",
     }
 )
@@ -249,6 +257,18 @@ def _is_data_key(key: str) -> bool:
     )
 
 
+def ignored_repo_properties(repo: Mapping[str, str]) -> list[str]:
+    """Keys that change what is scanned, but not here. The caller tells the operator."""
+    own = {"sonar.projectKey", "sonar.projectName", "sonar.projectVersion"}
+    known = {*own, *MANDATORY_KEYS}
+    # Coverage and test reports do not change the issues.
+    return sorted(
+        k
+        for k in repo
+        if not _is_data_key(k) and k not in known and "report" not in k.lower()
+    )
+
+
 def allowed_repo_properties(repo: Mapping[str, str]) -> dict[str, str]:
     """The data keys of the repository file that may reach the scanner. Any value
     that would point outside the project is an error, not a silent drop."""
@@ -298,10 +318,21 @@ def read_repo_properties(base_dir: Path) -> dict[str, str]:
 
 
 @dataclass(frozen=True)
+class Scan:
+    task_id: str
+    unparsed: frozenset[str]
+    """What the log says about files that an analyzer gave up on. Sonar reports no
+    issues for them, which must not look like issues that were fixed."""
+
+
+@dataclass(frozen=True)
 class ScanRequest:
     project_key: str
     base_dir: Path
     host_url: str
+    repo_properties: Mapping[str, str]
+    """Read once from the untouched base: code under test can write a new file that git
+    ignores, and exclude from the scan what it should find."""
     branch: str | None = None
     mission_properties: Mapping[str, str] = field(default_factory=dict)
 
@@ -365,20 +396,20 @@ class SonarScanner:
         self._cache_dir = cache_dir
         self._cancel = cancel or threading.Event()
 
-    def scan(self, request: ScanRequest, *, timeout: float) -> str:
-        """Returns the CE task id once the scanner has finished uploading."""
+    def scan(self, request: ScanRequest, *, timeout: float) -> Scan:
+        """Returns once the scanner has finished uploading."""
         private = Path(tempfile.mkdtemp(prefix="remedy-scan-", dir=self._work_root))
         try:
             return self._scan_in(private, request, timeout)
         finally:
             shutil.rmtree(private, ignore_errors=True)
 
-    def _scan_in(self, private: Path, request: ScanRequest, timeout: float) -> str:
+    def _scan_in(self, private: Path, request: ScanRequest, timeout: float) -> Scan:
         for name in ("home", "sonar-user", "tmp", "work"):
             (private / name).mkdir()
         metadata = private / "report-task.txt"
         props = build_properties(
-            read_repo_properties(request.base_dir),
+            request.repo_properties,
             request,
             work_dir=private / "work",
             metadata_path=metadata,
@@ -391,14 +422,19 @@ class SonarScanner:
         token = self._token_provider()
         env = self._environment(private, token)
         argv = [*self._argv, f"-Dproject.settings={settings}"]
-        code, output = _run_group(
+        code, output, cut = _run_group(
             argv, env=env, cwd=private, timeout=timeout, cancel=self._cancel
         )
         output = output.replace(token, "[redacted]") if token else output
         if code != 0:
             tail = output[-1000:]
             raise ScanError(f"sonar-scanner exited with status {code}: {tail}")
-        return _read_task_id(metadata, project_key=request.project_key)
+        if cut:
+            raise ScanError("sonar-scanner wrote too much to look for parse errors")
+        return Scan(
+            _read_task_id(metadata, project_key=request.project_key),
+            frozenset(m[0][:MAX_UNPARSED_CHARS] for m in _UNPARSED.finditer(output)),
+        )
 
     def _environment(self, private: Path, token: str) -> dict[str, str]:
         env = {k: os.environ[k] for k in _ENV_PASSTHROUGH if k in os.environ}
@@ -423,8 +459,10 @@ def _run_group(
     cwd: Path,
     timeout: float,
     cancel: threading.Event,
-) -> tuple[int, str]:
+) -> tuple[int, str, bool]:
+    """The exit status, the end of the output, and whether its start was dropped."""
     buffer = bytearray()
+    cut = False
     lock = threading.Lock()
     proc = subprocess.Popen(
         list(argv),
@@ -441,11 +479,13 @@ def _run_group(
         raise ScanError("sonar-scanner produced no output stream")
 
     def pump() -> None:
+        nonlocal cut
         for chunk in iter(lambda: stream.read(4096), b""):
             with lock:
                 buffer.extend(chunk)
                 if len(buffer) > MAX_OUTPUT_BYTES:
                     del buffer[: len(buffer) - MAX_OUTPUT_BYTES]
+                    cut = True
 
     reader = threading.Thread(target=pump, daemon=True)
     reader.start()
@@ -458,8 +498,7 @@ def _run_group(
             raise ScanError(f"sonar-scanner {reason}")
     reader.join(5)
     with lock:
-        text = bytes(buffer).decode("utf-8", errors="replace")
-    return code, text
+        return code, bytes(buffer).decode("utf-8", errors="replace"), cut
 
 
 def _kill_group(proc: subprocess.Popen[bytes]) -> None:

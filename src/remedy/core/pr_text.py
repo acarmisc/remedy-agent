@@ -12,6 +12,7 @@ _MARKDOWN = re.compile(r"([\\`*_{}\[\]()#+!|<>~$])")
 _LINKABLE = re.compile(r"(?i)\b(https?|gh-|www)")
 # GitLab links !1, %1, &1 and $1, and notifies what they point to.
 _GITLAB_REF = re.compile(r"([!%&$])(?=\d)")
+_TICKET = re.compile(r"\b([A-Z][A-Z0-9_]+)-(?=\d)")
 _ICON = {
     CheckStatus.PASSED: "✅ passed",
     CheckStatus.FAILED: "❌ failed",
@@ -31,6 +32,8 @@ def plain(text: str, limit: int = 300) -> str:
     # A zero-width joiner stops GitHub from linking @user, #1, GH-1 and bare URLs.
     escaped = escaped.replace("@", "@\u200d").replace("\\#", "\\#\u200d")
     escaped = _GITLAB_REF.sub("\\1\u200d", escaped)
+    # A tracker connected to the host can comment on, or close, the ticket it finds.
+    escaped = _TICKET.sub("\\1\u200d-", escaped)
     return _LINKABLE.sub(lambda m: m[0][0] + "\u200d" + m[0][1:], escaped)
 
 
@@ -48,6 +51,12 @@ def title(group: IssueGroup, rules: dict[str, RuleInfo]) -> str:
     name = " ".join(rules[rule].name.split())[:80] if rule in rules else ""
     suffix = f": {name}" if name else ""
     return f"fix: resolve {count} Sonar {noun} ({rule}){suffix}".replace("@", "")
+
+
+def cost(usage: Usage) -> str:
+    if usage.total_tokens and not usage.cost_usd:
+        return "cost unknown (no price configured)"
+    return f"${usage.cost_usd:.2f}"
 
 
 def commit_message(
@@ -94,7 +103,7 @@ def body(
     lines += [
         "",
         f"<sub>Fixer {plain(fixer)} · {usage.total_tokens} tokens · "
-        f"${usage.cost_usd:.2f} · run `{run_id}` · group `{group.id}`. "
+        f"{cost(usage)} · run `{run_id}` · group `{group.id}`. "
         "A person must review and merge. Closing it without merging tells the agent "
         "not to propose the same fix again.</sub>",
     ]

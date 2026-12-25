@@ -4,9 +4,9 @@ Reads issues from your SonarQube, fixes them, proves each fix with your build, y
 second Sonar analysis, and opens a draft pull request on GitHub or a draft merge request on GitLab. It runs as a Kubernetes CronJob or on
 Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
 
-> **Status: 0.0.2, not yet run against a real SonarQube, GitHub, GitLab or model.** The test suite runs the
-> real command against a simulated world. See [what is verified](docs/decisions/0001-verification-status.md)
-> before you rely on it.
+> **Status: 0.0.3, early.** It has opened draft merge requests on one real project, with SonarQube Community
+> Build and GitLab. It has not run yet against a real GitHub repository. See
+> [what is verified](docs/decisions/0001-verification-status.md) before you rely on it.
 
 ## How it works
 
@@ -39,7 +39,7 @@ Report mode lists what would be done and changes nothing. For `mode: propose` al
 | Secret | Needs |
 |---|---|
 | `SONAR_TOKEN` | Browse and See Source Code on the project |
-| `SONAR_SCAN_TOKEN` | Community Build: Create Projects, Execute Analysis and Administer Quality Profiles, to scan in a temporary private project. Developer Edition and higher: Execute Analysis on the project |
+| `SONAR_SCAN_TOKEN` | Community Build: Create Projects, Execute Analysis and Administer Quality Profiles, to scan in a temporary private project, and the [permission template](docs/deploy.md#2-one-pull-request) to delete it. Developer Edition and higher: Execute Analysis and Administer on the project |
 | `GITHUB_TOKEN`, or `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_KEY` | Contents and Pull requests: write. Issues: write, for labels and for the one issue that remembers failed attempts (`delivery.status_issue`) |
 | `GITLAB_TOKEN`, with `repo.host: gitlab` | A project access token: role Developer, scopes `api` and `read_repository` |
 | `LLM_API_KEY` | Your gateway |
@@ -61,6 +61,7 @@ remedy config explain --mission NAME --missions-dir DIR   # each value and where
 
 ## Run it
 
+- **Going live:** [checklist and rollout](docs/go-live.md)
 - **Kubernetes, step by step:** [guide](docs/deploy.md) with plain [manifests](deploy/kubernetes)
 - **Helm:** [chart](deploy/helm/remedy-agent/README.md), with examples for AKS and GKE
 - **Bedrock AgentCore:** [CloudFormation template](deploy/agentcore/README.md)
@@ -84,7 +85,8 @@ declares, so it does not write syntax that your Python, Node.js or TypeScript la
 with `fix.playbooks`.
 
 The policy refuses fixes that only silence the rule: suppression comments, `as any`, double casts,
-skipped tests, and changes to linter, compiler or test settings.
+skipped tests, and changes to linter, compiler or test settings. Git hooks, compose files, and editor and
+agent settings are protected too.
 
 ## Observe
 

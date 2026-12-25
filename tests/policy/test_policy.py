@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import subprocess
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -166,6 +168,15 @@ def test_unparseable_diff_with_changes_fails() -> None:
     assert "could not be parsed" in detail
 
 
+def test_a_hunk_header_that_can_not_be_read_is_denied() -> None:
+    ws = FakeWorkspace(
+        [FakeChange("src/a.py")], _diff("src/a.py", "@@ broken @@\n+x = 1\n")
+    )
+    status, detail = _check(ws)
+    assert status is CheckStatus.FAILED
+    assert "binary" in detail
+
+
 def test_deleted_file_is_denied() -> None:
     ws = FakeWorkspace(
         [FakeChange("src/a.py", status="deleted", added=0, removed=3)], ""
@@ -325,7 +336,60 @@ def test_added_suppression_is_denied(line: str) -> None:
 
 
 def test_existing_suppression_on_context_line_is_not_flagged() -> None:
-    body = "@@ -1,2 +1,2 @@\n # NOSONAR old\n-x = 1\n+x = 2\n"
+    body = "@@ -1,3 +1,3 @@\n y = 1  # NOSONAR old\n a = 1\n-x = 1\n+x = 2\n"
+    ws = FakeWorkspace([FakeChange("src/a.py")], _diff("src/a.py", body))
+    assert _check(ws)[0] is CheckStatus.PASSED
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "-y = 1\n-return a  # noqa\n+y = 1; return a  # noqa\n",
+        "-x = bad()\n-// NOSONAR\n+x = bad() // NOSONAR\n",
+    ],
+)
+def test_a_finding_can_not_join_an_old_suppression(body: str) -> None:
+    diff = _diff("src/a.py", "@@ -1,2 +1,1 @@\n" + body)
+    status, detail = _check(FakeWorkspace([FakeChange("src/a.py")], diff))
+    assert status is CheckStatus.FAILED
+    assert "suppression added" in detail
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        " // @ts-ignore\n+bad()\n a()\n",
+        " // @ts-ignore\n-a()\n bad()\n",
+        "-// @ts-ignore\n-a()\n+a()\n+// @ts-ignore\n+bad()\n",
+        " // @ts-ignore\n // legacy\n+bad()\n a()\n",
+        "-/* eslint-disable */\n x()\n+/* eslint-disable */\n y()\n",
+    ],
+)
+def test_no_code_comes_under_an_old_suppression(body: str) -> None:
+    diff = _diff("src/a.ts", "@@ -1,3 +1,3 @@\n" + body)
+    status, detail = _check(FakeWorkspace([FakeChange("src/a.ts")], diff))
+    assert status is CheckStatus.FAILED
+    assert "suppression" in detail
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        " // eslint-disable-next-line no-console\n-o.name || 1\n+o.name ?? 1\n",
+        " /* eslint-disable no-console */\n-import a from 'a';\n import b from 'b';\n",
+        " # pylint: disable=too-many-lines\n-import os\n import sys\n",
+        " // Next.js\n-import a from 'a';\n import b from 'b';\n",
+        "-if (a) {\n-  // @ts-ignore\n-  x();\n-}\n+// @ts-ignore\n+x();\n",
+    ],
+)
+def test_ordinary_fixes_near_a_suppression_pass(body: str) -> None:
+    diff = _diff("src/a.ts", "@@ -1,4 +1,4 @@\n" + body)
+    status, detail = _check(FakeWorkspace([FakeChange("src/a.ts")], diff))
+    assert status is CheckStatus.PASSED, detail
+
+
+def test_a_suppressed_line_may_be_indented() -> None:
+    body = "@@ -1,1 +1,1 @@\n-x = 1  # noqa\n+    x = 1  # noqa\n"
     ws = FakeWorkspace([FakeChange("src/a.py")], _diff("src/a.py", body))
     assert _check(ws)[0] is CheckStatus.PASSED
 
@@ -364,7 +428,10 @@ def test_added_test_skip_is_denied(line: str) -> None:
     [
         'token = "ghp_' + "a" * 36 + '"',
         'k = "github_pat_' + "B" * 30 + '"',
+        'installation = "ghs_' + "c" * 36 + '"',
+        'sonar = "squ_' + "d" * 40 + '"',
         "aws = AKIA" + "ABCDEFGHIJKLMNOP",
+        "temporary = ASIA" + "ABCDEFGHIJKLMNOP",
         "slack = xoxb-1234567890-abcdef",
         "-----BEGIN RSA PRIVATE KEY-----",
         "-----BEGIN PRIVATE KEY-----",
@@ -406,12 +473,6 @@ def test_detail_is_bounded_when_many_problems() -> None:
     result = _policy().check(_add("src/a.py", *lines))
     assert result.status is CheckStatus.FAILED
     assert "and 150 more" in result.detail
-
-
-def test_editing_an_already_suppressed_line_is_allowed() -> None:
-    body = "@@ -1,1 +1,1 @@\n-x = 1  # noqa\n+y = 1  # noqa\n"
-    workspace = FakeWorkspace([FakeChange("src/a.py")], _diff("src/a.py", body))
-    assert _check(workspace)[0] is CheckStatus.PASSED
 
 
 @pytest.mark.parametrize(
@@ -458,3 +519,309 @@ def test_an_angular_source_named_config_is_not_protected() -> None:
 @pytest.mark.parametrize("path", ["a/pom.xml", "AGENTS.md"])
 def test_files_that_run_code_are_protected(path: str) -> None:
     assert _check(_add(path, "x"))[0] is CheckStatus.FAILED
+
+
+# Bypasses found by an independent review ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/my file.ts",
+        "src/é.ts",
+        'src/a"b\\c.ts',
+        "src/x b/y.ts",
+        "App.vue",
+        "a.TS",
+        "a.mts",
+        "a.cts",
+        "A.svelte",
+        "A.astro",
+    ],
+)
+def test_the_path_git_writes_is_read_back_exactly(tmp_path: Path, path: str) -> None:
+    def git(*args: str) -> str:
+        command = ["git", "-c", "core.autocrlf=false", *args]
+        return subprocess.run(
+            command, cwd=tmp_path, check=True, capture_output=True, text=True
+        ).stdout
+
+    git("init", "-q")
+    target = tmp_path / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("const x = y as any;\n", encoding="utf-8")
+    git("add", "-A")
+    text = git("diff", "--cached", "--no-renames", "--no-ext-diff", "--no-color")
+    assert [file.path for file in parse_diff(text)] == [path]
+    status, detail = _check(FakeWorkspace([FakeChange(path)], text))
+    assert status is CheckStatus.FAILED
+    assert "suppression added (any)" in detail
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const x = a as any as Foo;",
+        "const x = (a as any) as Foo;",
+        "const x = a as (any);",
+        "if (a as any instanceof Foo) {}",
+        "const x = <unknown>y as Foo;",
+        "const x = (y as unknown) as Foo;",
+        "type A = any",
+        "type A<T> = any;",
+        "const f: () => any = g;",
+        "type F = () => any",
+        "let x: any",
+        "let x: any\r",
+        "let x: any // later",
+        "type P = { a: any }",
+        "let x: readonly any[];",
+        # Prose rules must not hide code.
+        "const x = ['a/b', y as any, 'c'];",
+        """const x = /["]/.test(a) ? [y as any, "x"] : z;""",
+        "const x = /[//]/.test(y as any);",
+        "// {y as any}",
+        "' ` as any, `'",
+        "*/ y as any; // it's",
+        "  * y as any;",
+        "// x\u2028let y: any;",
+    ],
+)
+def test_reviewed_type_escapes_are_denied(line: str) -> None:
+    status, detail = _check(_add("src/a.ts", line))
+    assert status is CheckStatus.FAILED
+    assert "suppression added" in detail
+
+
+def test_a_quoted_vue_attribute_is_code() -> None:
+    assert _check(_add("App.vue", '<A :b="x as any" />'))[0] is CheckStatus.FAILED
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        '/* eslint no-eval: "off" */',
+        '/* eslint "@typescript-eslint/no-explicit-any": 0 */',
+        "/* eslint",
+        "// tslint:disable-next-line",
+        "// deno-lint-ignore no-explicit-any",
+        "/* node:coverage ignore next */",
+        "/* node:coverage disable */",
+        "<!-- @vue-ignore -->",
+        "# mypy: ignore-errors",
+        "# mypy: disable-error-code=attr-defined",
+        "# mypy: strict = False",
+        "# pyright: basic",
+        "# pyright: reportAny=false",
+        "# pylint: skip-file",
+        "subprocess.run(x, shell=True)  # nosec B602",
+    ],
+)
+def test_reviewed_suppressions_are_denied(line: str) -> None:
+    status, detail = _check(_add("src/a", line))
+    assert status is CheckStatus.FAILED
+    assert "suppression added" in detail
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "it.skipIf(true)('x', () => {});",
+        "it.runIf(false)('x', () => {});",
+        "it.concurrent.skip('x', () => {});",
+        "test.fails('x', () => {});",
+        "test.failing('x', () => {});",
+        "fit('x', () => {});",
+        "fdescribe('x', () => {});",
+        "    this.skip();",
+        "raise unittest.SkipTest('x')",
+        "@unittest.expectedFailure",
+        "np = pytest.importorskip('numpy')",
+        "pytest.xfail('x')",
+    ],
+)
+def test_reviewed_test_skips_are_denied(line: str) -> None:
+    status, detail = _check(_add("src/a.test.ts", line), allow_test_changes=True)
+    assert status is CheckStatus.FAILED
+    assert "test skip" in detail
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        ".gitlab-ci.d/x.yml",
+        "ci/build.yml",
+        "ci/jobs/build.yaml",
+        ".travis.yml",
+        "bitbucket-pipelines.yml",
+        ".buildkite/pipeline.yml",
+        ".husky/pre-commit",
+        ".yarn/releases/yarn-4.cjs",
+        ".yarn/plugins/x.cjs",
+        ".pnpmfile.cjs",
+        "lefthook.yml",
+        "lefthook-local.yml",
+        ".lefthook/pre-commit/x.sh",
+        ".lintstagedrc.json",
+        "lint-staged.config.mjs",
+        ".vscode/tasks.json",
+        ".devcontainer/devcontainer.json",
+        ".devcontainer.json",
+        "justfile",
+        "GNUmakefile",
+        "docker-compose.yml",
+        "docker-compose.prod.yaml",
+        "compose.yaml",
+        "compose.override.yml",
+        "turbo.json",
+        "nx.json",
+        "apps/web/project.json",
+        "angular.json",
+        "nuxt.config.ts",
+        "svelte.config.js",
+        "astro.config.mjs",
+        "requirements/base.txt",
+        "Pipfile",
+        "Pipfile.lock",
+        "pdm.lock",
+        "vitest.workspace.ts",
+        ".mocharc.cjs",
+        ".claude/settings.json",
+        ".cursor/rules/x.mdc",
+        ".cursorrules",
+        ".mcp.json",
+        "GEMINI.md",
+    ],
+)
+def test_reviewed_paths_are_protected(path: str) -> None:
+    reason = _policy().can_edit(path)
+    assert reason is not None and reason.startswith("protected path")
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "vitest.setup.ts",
+        "jest.setup.js",
+        "src/setupTests.ts",
+        "app/tests.py",
+        "src/app-test.js",
+        "src/app_test.tsx",
+        "src/app-test.mjs",
+        "pkg/app_test.go",
+    ],
+)
+def test_reviewed_test_files_are_detected(path: str) -> None:
+    assert _policy().is_test(path)
+
+
+# Legitimate fixes -----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "src/requirements/parser.py",
+        "src/ci/client.py",
+        "ci/index.ts",
+        "src/pipfile_reader.py",
+        "src/composer.ts",
+        "src/compose.ts",
+        "src/project.ts",
+        "src/latest.js",
+        "src/contest.ts",
+        "docs/load-test.md",
+        "src/cursor/position.ts",
+    ],
+)
+def test_similar_source_paths_pass(path: str) -> None:
+    assert _check(_add(path, "x = 1"))[0] is CheckStatus.PASSED
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "const TAGS = new Set(['A'])",
+        "x.then(f).catch(report)",
+        "const company: Company = y",
+        "const x = y as Company;",
+        "const xs: Promise<unknown> = load();",
+        "const many = anyOf(xs) || xs.some(isAny);",
+        "const ok = xs.map((x) => any(x));",
+        "// Default: any",
+        "// don't narrow, the mode is one of: any, all",
+        "foo(); // returns the same as any",
+        " * @default mode: any",
+        " * One of: any, all",
+        "const label = 'match: any, all';",
+        'const label = "same as any";',
+        "import { eslint } from 'eslint';",
+        "/* eslint is configured in the root */",
+        "model.fit('x');",
+        "const size = fit('cover');",
+        "this.skip();",
+        "const outfit = benefit('x');",
+        "if (suite.fails > 0) report(suite);",
+        "const latest = contest.only;",
+    ],
+)
+def test_legitimate_typescript_passes(line: str) -> None:
+    status, detail = _check(_add("src/a.ts", line))
+    assert status is CheckStatus.PASSED, detail
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "model = fit(data)",
+        "# mypy needs the annotation here",
+        "# mypy: the annotation is needed",
+        "# pyright: narrows the type here",
+        "if any(x for x in xs):",
+        "noses = nosecone",
+    ],
+)
+def test_legitimate_python_passes(line: str) -> None:
+    status, detail = _check(_add("src/a.py", line))
+    assert status is CheckStatus.PASSED, detail
+
+
+@pytest.mark.parametrize(
+    "line", ["const x = y as any as Foo;", "f(); // tslint:disable-line", "let x: any"]
+)
+def test_a_moved_line_with_an_existing_suppression_passes(line: str) -> None:
+    body = f"@@ -1,2 +1,2 @@\n-{line}\n x\n+  {line}\n"
+    ws = FakeWorkspace([FakeChange("src/a.ts")], _diff("src/a.ts", body))
+    assert _check(ws)[0] is CheckStatus.PASSED
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "test.",
+        "test.a",
+        "type a<",
+        "type a",
+        "as ",
+        "as (",
+        ": ",
+        "<unknown",
+        "'",
+        "\"'",
+        "//",
+        "* as ",
+        "/* eslint ",
+        "/*",
+        "# mypy: a",
+        "pyright: a",
+        " ",
+        "(",
+        "pragma: ",
+        "@vue-",
+    ],
+)
+def test_hostile_long_lines_are_checked_in_linear_time(unit: str) -> None:
+    line = unit * (200_000 // len(unit))
+    started = time.monotonic()
+    _check(_add("src/a.test.ts", line, "x" + line + "!"))
+    assert time.monotonic() - started < 5

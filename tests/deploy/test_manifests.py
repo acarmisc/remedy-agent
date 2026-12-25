@@ -66,10 +66,27 @@ def test_nothing_starts_by_itself_and_the_version_is_the_released_one() -> None:
     assert image["newTag"] == f"{version}-runtime"
 
 
-def test_links_in_the_guide_exist() -> None:
-    guide = ROOT / "docs/deploy.md"
+@pytest.mark.parametrize("folder", ["report", "propose", "propose-gitlab"])
+def test_the_job_outlives_the_budget(folder: str, tmp_path: Path) -> None:
+    budget = load_mission(_mission(folder, tmp_path)).mission.budget
+    job = load_yaml(MANIFESTS / "base/cronjob.yaml")["spec"]["jobTemplate"]["spec"]
+    assert job["activeDeadlineSeconds"] >= budget.minutes_per_run * 60 + 600
+
+
+def test_no_failure_starts_a_second_run() -> None:
+    """A new pod has a new budget: a run that fills its node would repeat and pay."""
+    plain = read_text(MANIFESTS / "base/cronjob.yaml")
+    chart = read_text(CHART / "templates/cronjob-mission.yaml")
+    for text in (plain, chart):
+        assert "backoffLimit: 0" in text
+        assert "action: Ignore" not in text
+
+
+@pytest.mark.parametrize("name", ["deploy.md", "go-live.md", "observability.md"])
+def test_links_in_the_guides_exist(name: str) -> None:
+    guide = ROOT / "docs" / name
     for link in re.findall(r"\]\(([^)#]+)\)", read_text(guide)):
-        assert (guide.parent / link).exists(), link
+        assert "://" in link or (guide.parent / link).exists(), link
 
 
 @pytest.mark.skipif(

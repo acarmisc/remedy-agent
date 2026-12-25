@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from remedy.core.models import CommandResult
 from remedy.core.ports import RemedyError
-from remedy.sandbox.local import EXIT_CANCELLED, EXIT_TIMEOUT, LocalRunner
+from remedy.sandbox.local import EXIT_CANCELLED, LocalRunner
 
 MAX_REQUEST_BYTES = 32 * 1024
 MAX_COMMAND_CHARS = 16 * 1024
@@ -86,13 +86,17 @@ def _encode(message: BaseModel) -> bytes:
 
 
 class SidecarRunner:
-    """Client side. Implements CommandRunner; a malformed reply raises RemedyError."""
+    """Client side. Implements CommandRunner; a malformed reply raises RemedyError.
+
+    Commands run as the same user as the server, so one can stop it and answer in its
+    place. After the first sign of that, nothing on the socket is believed again."""
 
     def __init__(self, socket_path: str | Path, cwd: Path | None = None) -> None:
         """`cwd` is where commands start, by default the server's root. It must be the
         same path in both containers."""
         self._path = str(socket_path)
         self._cwd = cwd
+        self._lost = False
         _check_socket_path(self._path)
 
     def run(
@@ -106,6 +110,17 @@ class SidecarRunner:
             raise RemedyError("command is empty, has NUL bytes or is too long")
         if not (0 < timeout <= MAX_TIMEOUT_SECONDS) or not math.isfinite(timeout):
             raise RemedyError("timeout is out of range")
+        if self._lost:
+            raise RemedyError("the sidecar failed earlier in this run")
+        try:
+            return self._run(command, timeout, cancel)
+        except RemedyError:
+            self._lost = True
+            raise
+
+    def _run(
+        self, command: str, timeout: float, cancel: threading.Event | None
+    ) -> CommandResult:
         if os.path.islink(self._path):
             raise RemedyError("socket path is a symlink")
         line_to_run = command
@@ -123,17 +138,9 @@ class SidecarRunner:
         finally:
             sock.close()
         if line is None:
-            code = (
-                EXIT_CANCELLED
-                if cancel is not None and cancel.is_set()
-                else EXIT_TIMEOUT
-            )
-            return CommandResult(
-                command=command,
-                exit_code=code,
-                output="",
-                timed_out=code == EXIT_TIMEOUT,
-            )
+            if cancel is None or not cancel.is_set():
+                raise RemedyError("the sidecar did not stop the command in time")
+            return CommandResult(command=command, exit_code=EXIT_CANCELLED, output="")
         return self._parse(command, line)
 
     @staticmethod
@@ -210,6 +217,8 @@ def _serve_one(conn: socket.socket, runner: LocalRunner) -> None:
     except _BadMessage as exc:
         _send(conn, _Reply(error=str(exc)))
         return
+    except OSError:
+        return  # one client that stalls must not end the server
     cancel = threading.Event()
     outcome: dict[str, CommandResult | str] = {}
 

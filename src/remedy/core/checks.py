@@ -1,5 +1,5 @@
 """Runs a check's commands in order, within one shared time limit. A missing command
-list is SKIPPED, never PASSED."""
+list is SKIPPED, never PASSED. A broken runner raises: the change is not at fault."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ import time
 from collections.abc import Sequence
 
 from remedy.core.models import CheckResult, CheckStatus, CommandResult
-from remedy.core.ports import CommandRunner, RemedyError
+from remedy.core.ports import CommandRunner, RemedyError, SandboxLostError
 
 DETAIL_LIMIT = 4000
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]|\x1b\][^\x07]*\x07|\r")
@@ -89,12 +89,7 @@ def run_commands(
         try:
             result = runner.run(command, timeout=left, cancel=cancel)
         except (RemedyError, OSError) as exc:
-            return CheckResult(
-                name=name,
-                status=CheckStatus.FAILED,
-                detail=f"`{command}` could not run: {exc}"[:DETAIL_LIMIT],
-                duration_seconds=time.monotonic() - started,
-            )
+            raise SandboxLostError(f"{name} could not run: {exc}") from exc
         if not result.ok:
             return CheckResult(
                 name=name,

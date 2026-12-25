@@ -117,7 +117,7 @@ class GroupConfig(Section):
     module_depth: int = Field(
         default=2, ge=0, description="Leading directories that name a module"
     )
-    max_issues_per_pr: int = Field(default=5, ge=1, le=50)
+    max_issues_per_pr: int = Field(default=5, ge=1, le=25)
 
 
 class CommandFixer(Section):
@@ -202,8 +202,24 @@ class Price(Section):
 
     input: float = Field(ge=0)
     output: float = Field(ge=0)
-    cache_read: float = Field(default=0, ge=0)
-    cache_write: float = Field(default=0, ge=0)
+    cache_read: float | None = Field(
+        default=None, ge=0, description="Default: the input price"
+    )
+    cache_write: float | None = Field(
+        default=None, ge=0, description="Default: the input price"
+    )
+
+    def cost(
+        self, uncached: int, output: int, cache_read: int, cache_write: int
+    ) -> float:
+        read = self.input if self.cache_read is None else self.cache_read
+        write = self.input if self.cache_write is None else self.cache_write
+        return (
+            uncached * self.input
+            + output * self.output
+            + cache_read * read
+            + cache_write * write
+        ) / 1_000_000
 
 
 class ModelConfig(Section):

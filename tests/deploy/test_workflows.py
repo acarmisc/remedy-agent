@@ -110,6 +110,12 @@ def test_mirror_uses_oidc_and_no_stored_keys() -> None:
     assert "secrets.AWS" not in text
 
 
+def test_mirror_keeps_tokens_out_of_argv() -> None:
+    text = read_text(WORKFLOWS / "mirror-ecr.yml")
+    assert "curl -fsSL --config -" in text and "-H " not in text
+    assert '--web-identity-token "file://$token_file"' in text
+
+
 def test_evals_runs_only_in_the_gated_environment() -> None:
     assert _jobs(WORKFLOWS / "evals.yml")["evals"]["environment"] == "evals"
 

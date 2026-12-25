@@ -115,16 +115,14 @@ def test_total_prompt_is_capped_with_feedback_and_diff(tmp_path: Path) -> None:
     assert "f" * (MAX_FEEDBACK_CHARS + 1) not in task
 
 
-def test_feedback_and_diff_appear_only_after_the_first_attempt(tmp_path: Path) -> None:
+def test_feedback_and_diff_appear_only_when_there_are_any(tmp_path: Path) -> None:
     write_tree(tmp_path, {"src/app.py": b"x\n"})
     group = make_group(make_issue(line=1))
-    first = _task(
-        tmp_path, group, attempt=1, feedback="FEEDBACK-A", previous_diff="DIFF-A"
-    )
+    first = _task(tmp_path, group)
     second = _task(
         tmp_path, group, attempt=2, feedback="FEEDBACK-B", previous_diff="DIFF-B"
     )
-    assert "FEEDBACK-A" not in first and "DIFF-A" not in first
+    assert "Verifier feedback" not in first and "Previous attempt" not in first
     assert "FEEDBACK-B" in second and "DIFF-B" in second
 
 
@@ -145,3 +143,34 @@ def test_system_prompt_carries_the_untrusted_rule_and_forbids_suppressions() -> 
 
 def test_prompt_version_is_a_short_hex_hash() -> None:
     assert re.fullmatch(r"[0-9a-f]{12}", PROMPT_VERSION)
+
+
+def test_feedback_survives_the_final_cut(tmp_path: Path) -> None:
+    write_tree(tmp_path, {"src/app.py": b"x = 1\n" * 3000})
+    issues = [make_issue(key=str(n), line=n * 50) for n in range(1, 26)]
+    rules = [
+        make_rule(f"python:S{n}").model_copy(update={"description": "d" * 9000})
+        for n in range(12)
+    ]
+    task = _task(
+        tmp_path, make_group(*issues), rules=rules, attempt=2, feedback="WHY" * 500
+    )
+    assert "characters truncated from the task" in task
+    assert "WHY" * 500 in task
+
+
+def test_the_first_model_attempt_sees_why_the_mechanical_fixer_failed(
+    tmp_path: Path,
+) -> None:
+    write_tree(tmp_path, {"src/app.py": b"a = 1\n"})
+    task = _task(tmp_path, make_group(make_issue()), feedback="ruff broke the build")
+    assert "ruff broke the build" in task
+
+
+def test_every_snippet_has_the_line_of_its_issue(tmp_path: Path) -> None:
+    lines = [f"line {n} " + "x" * 100 for n in range(1, 400)]
+    (tmp_path / "a.py").write_text("\n".join(lines))
+    issues = [make_issue(f"k{n}", path="a.py", line=n * 10) for n in range(1, 26)]
+    text = _task(tmp_path, make_group(*issues))
+    for issue in issues:
+        assert f"| line {issue.line} " in text

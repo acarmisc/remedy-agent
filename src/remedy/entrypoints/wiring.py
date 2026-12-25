@@ -93,6 +93,9 @@ def build_run(
             sonar_client(mission.sonar, Secret.SONAR_READ) as read,
             sonar_client(mission.sonar, Secret.SONAR_SCAN) as scan,
         ):
+            read.warn_if_admin(Secret.SONAR_READ.value)
+            if mission.mode is Mode.PROPOSE:
+                scan.warn_if_admin(Secret.SONAR_SCAN.value)
             yield Run(
                 mission=mission,
                 run_id=run_id,
@@ -222,8 +225,12 @@ def _deterministic(
 
 
 def _model_checks(mission: Mission) -> dict[str, str]:
-    """The checks the model may run by name. Each stops at its first failure."""
-    stages = {"build": mission.verify.build, "test": mission.verify.test}
+    """The checks the model may run by name. Each stops at its first failure.
+
+    The verifier always runs the tests afterwards, so the model gets them only when
+    there is no build: a slow suite would otherwise run twice for every attempt."""
+    verify = mission.verify
+    stages = {"build": verify.build} if verify.build else {"test": verify.test}
     return {
         name: "set -e\n" + "\n".join(f"( {command}\n)" for command in commands)
         for name, commands in stages.items()

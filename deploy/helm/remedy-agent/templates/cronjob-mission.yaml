@@ -1,6 +1,10 @@
 {{- range $name, $m := .Values.missions }}
 {{- $args := list "run" "--mission" $name "--missions-dir" "/etc/remedy/missions" "--output" "/tmp/remedy-result.json" }}
 {{- if $.Values.defaults }}{{- $args = append (append $args "--defaults") "/etc/remedy/defaults/defaults.yaml" }}{{- end }}
+{{- $minutes := dig "budget" "minutes_per_run" (dig "budget" "minutes_per_run" 90 $.Values.defaults) $m.config }}
+{{- if lt (float64 $.Values.jobs.activeDeadlineSeconds) (addf (mulf $minutes 60) 600) }}
+{{- fail (printf "mission %s: jobs.activeDeadlineSeconds must exceed budget.minutes_per_run (%v) by 10 minutes, or the run is killed before it can finish" $name $minutes) }}
+{{- end }}
 ---
 apiVersion: batch/v1
 kind: CronJob
@@ -32,18 +36,6 @@ spec:
       backoffLimit: 0
       activeDeadlineSeconds: {{ $.Values.jobs.activeDeadlineSeconds }}
       ttlSecondsAfterFinished: {{ $.Values.jobs.ttlSecondsAfterFinished }}
-      podFailurePolicy:
-        rules:
-          - action: FailJob
-            onExitCodes:
-              containerName: agent
-              operator: In
-              values: [1, 2]
-          # Node drains and preemption are not the run's fault; they do not spend the attempt.
-          - action: Ignore
-            onPodConditions:
-              - type: DisruptionTarget
-                status: "True"
       template:
         metadata:
           labels:

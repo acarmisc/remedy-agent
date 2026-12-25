@@ -23,6 +23,12 @@ Remove a trailing parameter only. Express recognises error middleware by its fou
 ## S3358
 Use `if` with early return, a small function or a lookup. A lookup object evaluates every value, and finds inherited keys such as `constructor`: use a `Map` or `Object.hasOwn`. In JSX, compute the element above the `return`.
 
+## S7735
+Swap the two branches and remove the negation; comments move with their branch. Invert only `!x`, `!==` and `!=`, and keep strict or loose as it was: `a !== null ? a : b` is not `a ?? b` when `a` can be undefined.
+
+## S4624
+Name the inner text in a `const` above, or build the list there. Move the whole conditional, not only the inner template: in `${b ? `(${b.name})` : ''}` the inner part alone would read `b.name` when `b` is missing. Do not swap the template for `+`.
+
 ## S3776 S2004 S107
 Guard clauses first, then helpers named by purpose. In a component, extract a custom hook or a child component; hooks stay at the top level and in the same order. A function moved out of a closure loses its variables and, when it was inside `useCallback`, its identity. For too many parameters use an options object only in private code.
 
@@ -74,6 +80,9 @@ Throw and reject with `Error`, keep the text, and pass the cause: `new Error('..
 ## S1143
 `return` in `finally` hides the exception and the returned value. Move it after the `try`. Errors that were hidden will show: say so.
 
+## S3735
+Read the type of the operand first. Not a promise: drop `void`, with braces so that the value is not returned: `() => void f()` becomes `() => { f(); }`. A `useEffect` callback that returns anything but a function warns and crashes on unmount. In JSX, `{void take(id)}` runs a call for its side effect and renders nothing: without `void` its result is rendered. Move the calls, in the same order, to statements above the `return`, and check that nothing rendered before them reads what they change. A promise: `void` is there for `no-floating-promises`, and removing it alone fails that lint rule. If the caller is async and must wait, `await` it. If not, `p().catch(report)` with the error handling the project already has; `.finally()` alone does not count, and `.catch(() => {})` hides the error. Do not make an event handler async for this: `no-misused-promises` rejects it. For `Promise | void`, `await` inside a small async function with `try`. If the called function already handles every error and nobody waits, `void` is right: decline.
+
 ## S4822 S9383 S9381 S7746
 `try` catches a rejection only if the promise is awaited inside it: `return load()` becomes `return await load()`. Await the promise if the caller must wait. If it is truly fire and forget, add `.catch(report)` with a real handler; `void p` only quiets the linter: the rejection stays unhandled and ends a Node process. Flatten nested `then` by returning the inner promise. In an async function `return value` replaces `Promise.resolve(value)`, and `throw` replaces `Promise.reject`.
 
@@ -93,10 +102,20 @@ Top-level `await` needs ES modules, and `module` es2022, esnext or nodenext. It 
 Dropping `async` turns a rejection into a synchronous throw and removes `.then` from the result. Decline for exported functions and interface members.
 
 ## S6551
-An object in a template gives `[object Object]`. Print the field that was meant, or `JSON.stringify`, which throws on cycles and drops undefined. Take care with user data in logs.
+An object in a template gives `[object Object]`. Print the field that was meant, or `JSON.stringify`, which throws on cycles, drops undefined, turns an `Error` into `{}` and puts quotes around a string. When the value may be a string or an object, narrow with `typeof` first and leave the string as it is. Take care with user data in logs.
 
 ## S3403 S3785 S4125 S4619 S2688 S7741 S7732 S1244
 Strict comparison of different types is always false: find the wrong side and convert there, once. `==` to `===` breaks `x == null`, which covers undefined too. `in` on an array tests indexes: use `includes`. `typeof x === 'undefined'` stays for a variable that may not be declared. `arr instanceof Array` fails across frames: use `Array.isArray`.
+
+## S4325
+The assertion is redundant only under the compiler options of the scan. Compare with the tsconfig that builds this file: `list[0]!` and `record[key]!` are needed with `noUncheckedIndexedAccess`, and `value!` is needed with `strict`. Read the declared type of the expression, remove only the assertion, and run the type check. If it then fails, restore the assertion and decline: do not add a different cast. Drop an import that only the assertion used. `as const` is not redundant when the literal type is needed.
+
+## S7764
+In a browser and in jsdom `globalThis` is `window`, so spies on `window` still work. Three cases break:
+- `typeof window === 'undefined'` guards server code. `typeof globalThis` is never "undefined": write `typeof globalThis.window === 'undefined'`.
+- A field declared on `interface Window` does not exist on the type of `globalThis`, and `globalThis` is not assignable to `Window`: use `globalThis.window.field`. Do not cast.
+- With Node types loaded, `globalThis.setTimeout` returns `Timeout`, not `number`: type the variable as `ReturnType<typeof setTimeout>`, or call `globalThis.window.setTimeout`.
+Search the tests for a stub that assigns `global.window` in a Node environment: `globalThis.location` does not see it, `globalThis.window.location` does.
 
 ## S2259 S2589 S6638
 TypeScript or the flow says the value is always or never null. Either the check is dead or the type is wrong. API data, `JSON.parse`, index access without `noUncheckedIndexedAccess` and DOM lookups can be null in spite of the type: then correct the type, keep the check.
@@ -134,6 +153,9 @@ Class fields run before the constructor body and, with `useDefineForClassFields`
 ## S7740
 Use an arrow function instead of `const self = this`. Not when the callback needs its own `this`: jQuery, Mongoose hooks, D3, Mocha.
 
+## S1135
+Decline: the comment records work that somebody still has to plan. Do not delete it, reword it to avoid the tag, or implement it. Remove it only when the code around it shows that the work is done, and say where.
+
 ## S1186 S108 S2094
 An empty function needs its reason: a comment with a fact, not "empty". A no-op default for a callback prop is legitimate. Replace an empty class by a type only if nobody uses it as a value or injection token.
 
@@ -150,7 +172,10 @@ Read the deprecation note in the installed type definitions for the replacement,
 The key is a stable identity from the data. An index is wrong when the list can be sorted, filtered or prepended: state and focus move to another row. If the data has no id, combine fields that are unique, or add the id where the data is created. Never `Math.random()` or `crypto.randomUUID()` during render: every render remounts. For a list that is static and has no state, an index is harmless: say so and decline.
 
 ## S6478
-A component defined inside another is a new type at each render, so its subtree remounts and loses state. Move it to module level and pass what it closed over as props. A render function that returns elements is called, not used as `<X/>`.
+A component defined inside another is a new type at each render, so its subtree remounts and loses state. Move it to module level and pass what it closed over as props. When a library creates the element from a prop (`components={{ Toolbar }}`), you cannot pass props: use a context. If the library only calls that prop as a function, nothing remounts: decline. A render function that returns elements is called, not used as `<X/>`.
+
+## S6759
+`Readonly<Props>` on the parameter is the small fix: callers, unions and generics keep working. Marking fields `readonly` in a shared interface breaks every place that builds the object step by step. It is shallow and types only. If the component assigns to a prop, the compiler now fails: compute a local value instead. Follow the form that the neighbouring components use.
 
 ## S6481
 Wrap the value in `useMemo` with complete dependencies, and its functions in `useCallback`. A `useMemo` whose dependency is itself new at every render helps nobody: go one step up.
@@ -165,7 +190,7 @@ Hooks run at the top level, before any early return. A setter called during rend
 Fix the attribute name (`className`, `htmlFor`, `strokeWidth`), but custom elements take their own. `{' '}` makes a space explicit. A fragment that carries a `key` is not redundant. An unused prop may be passed by callers: remove it there too.
 
 ## S1082 S6848 S6847 S6845 S6819 S6844 S6842 S6843 S6852
-Use the native element: `<button type="button">` instead of a clickable `div`, `<a href>` for navigation. It brings focus, Enter and Space. Without `type`, a button inside a form submits it. Buttons bring default styles and may not contain block elements or other buttons. If the element cannot change, add `role`, `tabIndex={0}` and `onKeyDown` for Enter and Space, with `preventDefault` on Space.
+Use the native element: `<button type="button">` instead of a clickable `div`, `<a href>` for navigation. It brings focus, Enter and Space. Without `type`, a button inside a form submits it. Buttons bring default styles and may not contain block elements or other buttons. If the element cannot change, add `role`, `tabIndex={0}` and `onKeyDown` for Enter and Space, with `preventDefault` on Space. S6819 reports the `role` itself, so that fallback does not resolve it: change the element or decline. `<output>` is inline, where a `div` with `role="status"` is a block. `<dialog>` without `open` is not displayed, and jsdom 26 has no `showModal`. `role="img"` on an inline `svg` or an emoji has no better element: decline.
 
 ## S6853 S1077 S6851 S6827 S6850 S1090
 Give the control a real name: `htmlFor` with a unique `id` (`useId` in React 18), text or `aria-label` in the user's language and through the project's translation function. Decorative images take `alt=""`. Do not invent a description of an image that you cannot see: decline.

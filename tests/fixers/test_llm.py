@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
+import socket
 import threading
 import time
 from collections.abc import Callable
@@ -16,6 +18,8 @@ from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
 from remedy.config.secrets import Secret
 from remedy.core.models import CommandResult, StopReason
 from remedy.core.ports import FixRequest, RemedyError
+from remedy.fixers import llm as llm_module
+from remedy.fixers.engine import make_model
 from remedy.fixers.llm import LlmFixer, _Record, _usage
 from tests.fixers.helpers import (
     FakeRunner,
@@ -234,7 +238,7 @@ def test_turn_limit_is_reported_as_stuck(tmp_path: Path, engine: str) -> None:
     assert result.usage.turns == 2
 
 
-def test_max_tokens_stop_from_the_model_is_a_token_budget(tmp_path: Path) -> None:
+def test_one_reply_that_is_cut_does_not_end_the_group(tmp_path: Path) -> None:
     script = [
         Turn(
             text="cut off",
@@ -245,7 +249,7 @@ def test_max_tokens_stop_from_the_model_is_a_token_budget(tmp_path: Path) -> Non
     h = Harness(tmp_path, "sdk", script)
     _write_source(h.root)
     result = h.fixer.fix(h.request())
-    assert result.stop is StopReason.TOKEN_BUDGET
+    assert result.stop is StopReason.STUCK
 
 
 @pytest.mark.parametrize("engine", ENGINES)
@@ -485,3 +489,43 @@ def test_model_factory_receives_mission_tags(tmp_path: Path) -> None:
     _write_source(h.root)
     h.fixer.fix(h.request())
     assert seen == [("m-default", ("mission:demo", "agent:remedy"))]
+
+
+def test_cached_tokens_are_never_free_by_omission() -> None:
+    price = Price(input=3.0, output=6.0)
+    assert price.cost(0, 0, 600_000, 400_000) == pytest.approx(3.0)
+    assert Price(input=3.0, output=6.0, cache_read=0).cost(0, 0, 10**6, 0) == 0
+
+
+def test_keep_alives_do_not_hold_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stalled gateway that sends comments resets the read timeout for ever."""
+    monkeypatch.setenv("REMEDY_LLM_API_KEY", "k")
+    monkeypatch.setattr(llm_module, "_STOP_SECONDS", 0.2)
+    closed = threading.Event()
+
+    def gateway(server: socket.socket) -> None:
+        connection, _ = server.accept()
+        connection.recv(65536)
+        connection.sendall(
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n\r\n"
+        )
+        with contextlib.suppress(OSError):
+            while True:
+                connection.sendall(b": keep-alive\n\n")
+                time.sleep(0.05)
+        closed.set()
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        threading.Thread(target=gateway, args=(server,), daemon=True).start()
+        url = f"http://127.0.0.1:{server.getsockname()[1]}/v1"
+        config = ModelConfig(base_url=url, default="m")
+        h = Harness(tmp_path, "sdk", [])
+        h.fixer._factory = lambda model_id, tags: make_model(config, model_id, tags)
+        _write_source(h.root)
+        started = time.monotonic()
+        result = h.fixer.fix(h.request(deadline=started + 0.5))
+        assert closed.wait(5), "the call must be closed, not left behind"
+    assert result.stop is StopReason.TIME_BUDGET
+    assert time.monotonic() - started < 6

@@ -73,6 +73,22 @@ def test_registered_secret_and_patterns_are_redacted() -> None:
         assert raw not in out
 
 
+def test_a_secret_of_many_lines_is_redacted_in_an_exception() -> None:
+    key = "-----BEGIN KEY-----\nabcdef123456\n-----END KEY-----"
+    tlog.register_secret(key)
+    buf = _capture(True)
+    try:
+        raise ValueError(f"bad key {key}")
+    except ValueError:
+        logging.getLogger("remedy.test").exception("failed")
+    assert "abcdef123456" not in buf.getvalue()
+
+
+@pytest.mark.parametrize("prefix", ["gho_", "ghu_", "ghr_", "ghs_", "ASIA"])
+def test_every_kind_of_token_is_redacted(prefix: str) -> None:
+    assert prefix not in tlog.redact("value " + prefix + "A" * 36)
+
+
 def test_short_secrets_are_not_registered() -> None:
     tlog.register_secret("ab")
     assert tlog.redact("ab cd") == "ab cd"

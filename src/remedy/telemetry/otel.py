@@ -231,10 +231,13 @@ class OtelTelemetry:
 # --- setup ------------------------------------------------------------------
 
 
-def _resource(service_version: str) -> Resource:
+def _resource(service_version: str, mission: str) -> Resource:
     return Resource.create(
         {
             "service.name": os.environ.get("OTEL_SERVICE_NAME") or SERVICE_NAME,
+            # The SDK default is random per process and becomes Prometheus' `instance`:
+            # every run would start new series and increase() would see nothing.
+            "service.instance.id": mission,
             "service.version": service_version,
         }
     )
@@ -283,7 +286,7 @@ def _build(
         tracer_provider = existing_traces
         reused = True
     else:
-        tracer_provider = TracerProvider(resource=_resource(service_version))
+        tracer_provider = TracerProvider(resource=_resource(service_version, mission))
         if span_exporter is not None:
             tracer_provider.add_span_processor(BatchSpanProcessor(span_exporter))
         trace.set_tracer_provider(tracer_provider)
@@ -306,7 +309,7 @@ def _build(
                 )
             )
         meter_provider = MeterProvider(
-            resource=_resource(service_version),
+            resource=_resource(service_version, mission),
             metric_readers=readers,
             views=_views(),
         )

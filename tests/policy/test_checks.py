@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import threading
 
+import pytest
+
 from remedy.core.checks import DETAIL_LIMIT, excerpt, run_commands, strip_ansi
 from remedy.core.models import CheckStatus, CommandResult
-from remedy.core.ports import RemedyError
+from remedy.core.ports import RemedyError, SandboxLostError
 
 
 class ScriptedRunner:
@@ -66,16 +68,11 @@ def test_timeout_is_reported_as_failure() -> None:
     assert "timed out" in result.detail
 
 
-def test_runner_error_is_failed_not_raised() -> None:
-    runner = ScriptedRunner({"a": RemedyError("pipe broke")})
-    result = run_commands("test", ["a"], runner, timeout=5)
-    assert result.status is CheckStatus.FAILED
-    assert "pipe broke" in result.detail
-
-
-def test_os_error_is_failed_not_raised() -> None:
-    runner = ScriptedRunner({"a": OSError(2, "missing")})
-    assert run_commands("test", ["a"], runner, timeout=5).status is CheckStatus.FAILED
+@pytest.mark.parametrize("error", [RemedyError("pipe broke"), OSError(2, "missing")])
+def test_a_broken_runner_is_not_a_failed_check(error: Exception) -> None:
+    runner = ScriptedRunner({"a": error})
+    with pytest.raises(SandboxLostError, match="could not run"):
+        run_commands("test", ["a"], runner, timeout=5)
 
 
 def test_cancel_before_start_is_failed() -> None:

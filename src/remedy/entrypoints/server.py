@@ -39,7 +39,15 @@ def create_app(runs: RunManager, token: str | None) -> Starlette:
                 {"error": "missing 'mission'", "result": "Which mission? None given."},
                 status_code=400,
             )
-        report_only = payload.get("post") is False or payload.get("mode") == "report"
+        report_only = _report_only(payload)
+        if report_only is None:
+            return JSONResponse(
+                {
+                    "error": "'mode' is report or propose; 'post' and 'report_only' "
+                    "are true or false"
+                },
+                status_code=400,
+            )
         try:
             run_id = await run_in_threadpool(runs.start, name, report_only=report_only)
         except UnknownError as exc:
@@ -112,6 +120,18 @@ async def _payload(request: Request) -> dict[str, Any] | None:
     except (ValueError, RecursionError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _report_only(payload: dict[str, Any]) -> bool | None:
+    """None when a value is not understood: a caller who asked for less must not get a
+    run that opens pull requests."""
+    mode, post = payload.get("mode"), payload.get("post")
+    report_only = payload.get("report_only")
+    if mode not in (None, "report", "propose"):
+        return None
+    if any(v is not None and not isinstance(v, bool) for v in (post, report_only)):
+        return None
+    return mode == "report" or post is False or report_only is True
 
 
 def _mission_name(payload: dict[str, Any]) -> str:

@@ -84,14 +84,15 @@ resources:
   limits: {cpu: "2", memory: 2Gi}
 
 # Job behaviour. One attempt per schedule; the mission branch lock makes reruns safe.
-# activeDeadlineSeconds must exceed the run budget (90 minutes by default). The grace period
-# gives the agent time to delete its temporary Sonar projects after SIGTERM.
+# activeDeadlineSeconds must exceed budget.minutes_per_run of every mission (90 by default) by
+# 10 minutes. The grace period gives the agent time to delete its temporary Sonar project after
+# SIGTERM: a request in flight is not interrupted, and Sonar retries can take 90 s.
 jobs:
   activeDeadlineSeconds: 7200
-  terminationGracePeriodSeconds: 120
-  ttlSecondsAfterFinished: 86400
-  successfulJobsHistoryLimit: 3
-  failedJobsHistoryLimit: 3
+  terminationGracePeriodSeconds: 300
+  ttlSecondsAfterFinished: 604800
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
   startingDeadlineSeconds: 300
 
 runtimeClassName: ""

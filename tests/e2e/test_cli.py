@@ -7,6 +7,7 @@ import signal
 import socket as socket_module
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -305,7 +306,9 @@ def test_sidecar_isolation_end_to_end(world: World) -> None:
     work, home = world.tmp / "work", world.tmp / "sidecar-home"
     work.mkdir()
     home.mkdir()
-    socket = world.tmp / "s.sock"
+    # Short path: AF_UNIX paths are limited to about 107 bytes.
+    short = tempfile.TemporaryDirectory(dir="/tmp", prefix="re")
+    socket = Path(short.name) / "s.sock"
     command = [sys.executable, "-m", "remedy.entrypoints.cli", "workspace"]
     command += ["--socket", str(socket), "--root", str(work), "--home", str(home)]
     sidecar = subprocess.Popen(command, env={"PATH": os.environ["PATH"]})
@@ -324,6 +327,7 @@ def test_sidecar_isolation_end_to_end(world: World) -> None:
     finally:
         sidecar.terminate()
         sidecar.wait(timeout=20)
+        short.cleanup()
 
 
 def test_the_sidecar_refuses_credentials(tmp_path: Path) -> None:

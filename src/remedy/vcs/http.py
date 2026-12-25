@@ -1,7 +1,8 @@
 """Small REST client for the GitHub and GitLab APIs.
 
-Retries apply to reads only, waits are capped, and pagination follows only links to
-the API host. Error messages carry the host's `message` field, never a request body.
+Only requests that are safe to repeat are retried, waits are capped, and pagination
+follows only links to the API host. Error messages carry the host's `message` field,
+never a request body.
 """
 
 from __future__ import annotations
@@ -74,7 +75,7 @@ class Api:
         body: Any = None,
     ) -> httpx.Response:
         url = self._url(target)
-        retries = MAX_RETRIES if method in ("GET", "HEAD") else 0
+        repeatable = method in ("GET", "HEAD", "DELETE")
         attempt = 0
         while True:
             try:
@@ -82,7 +83,7 @@ class Api:
                     method, url, headers=dict(headers), params=params, json=body
                 )
             except httpx.HTTPError as exc:
-                if attempt >= retries:
+                if not repeatable or attempt >= MAX_RETRIES:
                     raise VcsError(f"transport error: {type(exc).__name__}") from None
                 self._sleep(self._backoff(attempt))
                 attempt += 1
@@ -90,7 +91,9 @@ class Api:
             wait = self._retry_wait(response, attempt)
             if wait is None:
                 return self._check(method, url, response)
-            if attempt >= retries or wait > MAX_WAIT_SECONDS:
+            # A 429 was refused before it did anything: even a POST can be repeated.
+            again = repeatable or response.status_code == 429
+            if not again or attempt >= MAX_RETRIES or wait > MAX_WAIT_SECONDS:
                 raise self._error(method, url, response, wait)
             self._sleep(wait)
             attempt += 1
@@ -152,7 +155,7 @@ class Api:
         return min(_BACKOFF_CAP, float(2**attempt))
 
     def _check(self, method: str, url: str, response: httpx.Response) -> httpx.Response:
-        if response.status_code >= 400:
+        if response.status_code >= 300:
             raise self._error(method, url, response, None)
         return response
 

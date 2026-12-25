@@ -10,11 +10,12 @@ any request is sent.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from remedy.config.models import SonarConfig, VerifyConfig
 from remedy.core.models import (
@@ -28,17 +29,29 @@ from remedy.core.models import (
 from remedy.core.ports import (
     IssueSource,
     RemedyError,
+    SandboxLostError,
     VerifierUnavailableError,
     Workspace,
 )
-from remedy.verify.scanner import ScanRequest, SonarApi, SonarScanner
-from remedy.verify.tracking import compare_detailed
+from remedy.verify.scanner import (
+    ScanRequest,
+    SonarApi,
+    SonarScanner,
+    ignored_repo_properties,
+    read_repo_properties,
+)
+from remedy.verify.tracking import compare_detailed, in_baseline
 
 log = logging.getLogger(__name__)
 
 LEFTOVER_AGE = timedelta(hours=24)
+MAX_LOST_LINES = 10
 
+# Sonar searches names, not parts of keys, so this is how leftovers are found.
+TEMP_PROJECT_NAME = "remedy verify"
 BRANCH_PREFIX = "remedy-verify-"
+# Code can move from any of these to any other.
+_SCRIPTS = {".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts", ".vue"}
 _KEY_RE = re.compile(r"[A-Za-z0-9_.-]{4,400}")
 _RUN_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,40}")
 _PREFIX_RE = re.compile(r"[A-Za-z0-9_.-]{4,100}")
@@ -86,6 +99,9 @@ class SonarScanVerifier:
         self._scan_project = sonar.project
         self._scan_branch: str | None = None
         self._baseline: tuple[Issue, ...] | None = None
+        self._unparsed: frozenset[str] = frozenset()
+        self._repo_properties: dict[str, str] | None = None
+        self._links: dict[str, str] | None = None
         self._temp_attempt: str | None = None
         self._branch_attempt: str | None = None
         self._closed = False
@@ -104,12 +120,15 @@ class SonarScanVerifier:
             self._create_temp_project()
         else:
             self._choose_branch()
-        self._baseline = self._scan(self._base_tree, deadline)
+        self._baseline, self._unparsed = self._scan(self._base_tree, deadline)
         log.info(
             "sonar baseline ready: strategy=%s issues=%d",
             self._strategy,
             len(self._baseline),
         )
+
+    def provable(self, issues: Sequence[Issue]) -> Sequence[Issue]:
+        return in_baseline(issues, self._baseline or ())
 
     def verify(
         self, group: IssueGroup, workspace: Workspace, *, timeout: float
@@ -121,7 +140,10 @@ class SonarScanVerifier:
         started = time.monotonic()
         deadline = started + timeout
         try:
-            after = self._scan(workspace.root, deadline)
+            after, unparsed = self._scan(workspace.root, deadline)
+            unseen = self._unseen(group, workspace)
+        except SandboxLostError:
+            raise
         except RemedyError as exc:
             # The base was scanned with the same settings: this is the scanner or the
             # server, and another attempt by the model cannot help.
@@ -135,7 +157,9 @@ class SonarScanVerifier:
             f"not provable: {_describe(i)}: {why}" for i, why in result.unprovable
         ]
         lines += [f"introduced: {text}" for text in introduced]
-        clean = not remaining_keys and not introduced
+        lost = [*unseen, *sorted(unparsed - self._unparsed)]
+        lines += [f"not analysed: {text}" for text in lost[:MAX_LOST_LINES]]
+        clean = not remaining_keys and not introduced and not lost
         return Verification(
             checks=(
                 CheckResult(
@@ -145,7 +169,7 @@ class SonarScanVerifier:
                     duration_seconds=time.monotonic() - started,
                 ),
             ),
-            resolved=tuple(i.key for i in result.resolved),
+            resolved=() if lost else tuple(i.key for i in result.resolved),
             remaining=remaining_keys,
             introduced=introduced,
             sonar_verified=True,
@@ -204,7 +228,7 @@ class SonarScanVerifier:
             "/api/projects/create",
             {
                 "project": key,
-                "name": f"remedy verify {self._run_id}",
+                "name": f"{TEMP_PROJECT_NAME} {self._run_id}",
                 "visibility": "private",
             },
         )
@@ -240,15 +264,54 @@ class SonarScanVerifier:
         branch = BRANCH_PREFIX + self._run_id
         if branch in {"main", "master"} or branch == self._sonar.branch:
             raise RemedyError("refusing to scan under a main or configured branch name")
+        try:
+            remove_leftover_branches(
+                self._client, self._sonar.project, datetime.now(UTC)
+            )
+        except RemedyError as exc:
+            log.warning("could not remove leftover branches: %s", exc)
         self._branch_attempt = branch
         self._scan_project = self._sonar.project
         self._scan_branch = branch
 
     # --- scans -------------------------------------------------------------
 
-    def _scan(self, tree: Path, deadline: float) -> tuple[Issue, ...]:
+    def _scan(
+        self, tree: Path, deadline: float
+    ) -> tuple[tuple[Issue, ...], frozenset[str]]:
         base_dir = _project_dir(tree, self._sonar.path_prefix)
+        if self._repo_properties is None:
+            self._repo_properties = read_repo_properties(base_dir)
+            ignored = ignored_repo_properties(self._repo_properties)
+            if ignored:
+                log.warning(
+                    "settings of sonar-project.properties that this scan does not use: "
+                    "%s; set what you need in verify.scanner_properties",
+                    ", ".join(ignored)[:500],
+                )
+        links = _links_out(tree)
+        if self._links is None:
+            # The scanner ignores a link to a file outside, but follows one to a folder.
+            folders = [name for name in links if (tree / name).is_dir()]
+            if folders:
+                raise RemedyError(
+                    "the scanner would follow these links out of the workspace: "
+                    + ", ".join(sorted(folders)[:10])
+                )
+            self._links = links
+        for name, target in links.items():
+            if self._links.get(name) == target:
+                continue
+            # The scanner would follow it, in the container that holds the secrets.
+            log.warning("removed a new link that leaves the workspace")
+            try:
+                (tree / name).unlink()
+            except OSError as exc:
+                raise SandboxLostError(
+                    f"cannot remove a link that leaves the workspace: {exc.strerror}"
+                ) from None
         request = ScanRequest(
+            repo_properties=self._repo_properties,
             project_key=self._scan_project,
             base_dir=base_dir,
             host_url=self._sonar.url,
@@ -256,14 +319,42 @@ class SonarScanVerifier:
             mission_properties=self._verify.scanner_properties,
         )
         timeout = _remaining(deadline, self._verify.scan_timeout_seconds)
-        task = self._scanner.scan(request, timeout=timeout)
+        scan = self._scanner.scan(request, timeout=timeout)
         self._scanner.await_task(
             self._client,
-            task,
+            scan.task_id,
             timeout=_remaining(deadline, self._verify.scan_timeout_seconds),
         )
         source = self._issues_for(self._scan_project, self._scan_branch)
-        return tuple(source.search())
+        return tuple(source.search()), scan.unparsed
+
+    def _unseen(self, group: IssueGroup, workspace: Workspace) -> list[str]:
+        """Changed source files that the scan left out. Code moved to an excluded file
+        has no issues any more, and is not fixed."""
+        suffixes = {PurePosixPath(i.path).suffix for i in group.issues}
+        if suffixes & _SCRIPTS:
+            suffixes |= _SCRIPTS
+        unseen: list[str] = []
+        for change in workspace.changes():
+            path = PurePosixPath(change.path)
+            if change.path in group.paths:
+                continue
+            if not change.added or path.suffix not in suffixes:
+                continue
+            if not path.is_relative_to(self._sonar.path_prefix):
+                unseen.append(change.path)
+                continue
+            relative = path.relative_to(self._sonar.path_prefix)
+            query = {"component": f"{self._scan_project}:{relative}"}
+            if self._scan_branch is not None:
+                query["branch"] = self._scan_branch
+            try:
+                self._client.get("/api/components/show", query)
+            except RemedyError as exc:
+                if getattr(exc, "status", None) != 404:
+                    raise
+                unseen.append(change.path)
+        return unseen
 
     # --- cleanup -----------------------------------------------------------
 
@@ -274,7 +365,8 @@ class SonarScanVerifier:
             log.info("deleted temporary sonar project")
         except RemedyError as exc:
             log.warning(
-                "could not delete temporary sonar project: status=%s",
+                "could not delete temporary sonar project, which needs Administer "
+                "on it: status=%s",
                 getattr(exc, "status", None),
             )
 
@@ -295,23 +387,72 @@ class SonarScanVerifier:
 def remove_leftovers(client: SonarApi, prefix: str, now: datetime) -> list[str]:
     """Deletes temporary projects that killed runs left behind. The key ends with the
     run id, which starts with its UTC time, so no administrator search is needed."""
-    query: dict[str, str | int] = {"qualifiers": "TRK", "q": prefix, "ps": 500}
+    query: dict[str, str | int] = {
+        "qualifiers": "TRK",
+        "q": TEMP_PROJECT_NAME,
+        "ps": 500,
+    }
     deleted: list[str] = []
     for component in client.get("/api/components/search", query).get("components", []):
         key = str(component.get("key", ""))
-        started = re.fullmatch(re.escape(prefix) + r"(\d{8}-\d{6})-[0-9a-f]+", key)
-        if started is None:
+        if not _is_leftover(key, prefix, now):
             continue
-        age = now - datetime.strptime(started[1] + "Z", "%Y%m%d-%H%M%S%z")
-        if age > LEFTOVER_AGE:
+        try:
             client.post("/api/projects/delete", {"project": key})
             deleted.append(key)
+        except RemedyError as exc:
+            log.warning("could not remove leftover project %s: %s", key, exc)
     return deleted
+
+
+def remove_leftover_branches(
+    client: SonarApi, project: str, now: datetime
+) -> list[str]:
+    """The same for the verification branches of the real project."""
+    listed = client.get("/api/project_branches/list", {"project": project})
+    deleted: list[str] = []
+    for item in listed.get("branches", []):
+        name = str(item.get("name", ""))
+        if item.get("isMain") or not _is_leftover(name, BRANCH_PREFIX, now):
+            continue
+        try:
+            client.post(
+                "/api/project_branches/delete", {"project": project, "branch": name}
+            )
+            deleted.append(name)
+        except RemedyError as exc:
+            log.warning("could not remove leftover branch %s: %s", name, exc)
+    return deleted
+
+
+def _is_leftover(name: str, prefix: str, now: datetime) -> bool:
+    started = re.fullmatch(re.escape(prefix) + r"(\d{8}-\d{6})-[0-9a-f]+", name)
+    if started is None:
+        return False
+    try:
+        since = datetime.strptime(started[1] + "Z", "%Y%m%d-%H%M%S%z")
+    except ValueError:
+        return False
+    return now - since > LEFTOVER_AGE
 
 
 def _guard_temp_key(key: str, prefix: str, real_key: str) -> None:
     if not key.startswith(prefix) or key == real_key or not _KEY_RE.fullmatch(key):
         raise RemedyError("refusing a temporary Sonar key outside the safe prefix")
+
+
+def _links_out(root: Path) -> dict[str, str]:
+    """Links below `root` that lead out of it, and what they hold."""
+    top = os.path.realpath(root)
+    found: dict[str, str] = {}
+    for folder, dirs, files in os.walk(top):
+        for name in (*dirs, *files):
+            path = os.path.join(folder, name)
+            if os.path.islink(path):
+                target = os.path.realpath(path)
+                if os.path.commonpath((top, target)) != top:
+                    found[os.path.relpath(path, top)] = os.readlink(path)
+    return found
 
 
 def _project_dir(tree: Path, path_prefix: str) -> Path:

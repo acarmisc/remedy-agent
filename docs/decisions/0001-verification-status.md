@@ -1,6 +1,6 @@
 # What is verified, and what is not
 
-As of 0.0.2.
+As of 0.0.3.
 
 **Verified by tests that run here.** The real command line against a simulated Sonar API, a simulated
 GitHub and a simulated GitLab API that write real commits, git over HTTPS and a scripted model. A linter stands in for the
@@ -13,17 +13,31 @@ the AgentCore entry script.
 Each is started there, its tools run, and it is scanned for known vulnerabilities. The Helm chart passes
 `helm lint`, and every example renders to valid Kubernetes objects. So do the plain manifests.
 
+**Verified once by hand.** The agent's metrics went through a real Collector, 0.131.0 and 0.167.0, with the
+configuration in `deploy/observability`. The names match the dashboard and the alerts, and the totals grow
+from one run to the next. The alert rules pass `promtool`.
+
+One `propose` run went from a real SonarQube Community Build 26.5 to a draft merge request on a self-managed
+GitLab CE 17.5, on a TypeScript monorepo: one issue, one file, with `process` isolation on a laptop. The
+issue was matched between two scans, the committed files were checked, the temporary project was deleted and
+the project's own pipeline passed.
+
+0.0.3 ran against the same servers before its release: Python and TypeScript, groups of up to four issues,
+thirteen draft merge requests. These failure paths ran too: a declined issue, a change that
+introduces an issue, adds a suppression, does not parse or does not fix, a broken base branch, used up tokens and
+time, SIGTERM, SIGKILL, two runs at once on one issue, wrong tokens. One run used the plain manifests, with both
+containers and the network policy, on a local k3s cluster.
+
 **Not verified.** Nothing below has run once:
 
 | What | How to check it |
 |---|---|
-| A real SonarQube, above all matching issues between two scans on Community Build | One mission in `report`, then `propose` with `max_issues_per_run: 1` |
 | A real GitHub repository and GitHub App | Same run, on a sandbox repository |
-| A real GitLab server: the errors it returns and the headers with which each commit is checked | `propose-gitlab`, on a sandbox project |
 | Fix quality with a real model | `just evals`, then review the first 20 pull requests |
 | A GKE cluster, with the plain manifests | Follow `docs/deploy.md` |
 | AKS with Workload Identity and Key Vault | Install with `values-examples/aks.yaml` |
 | AgentCore, its Scheduler target and the two-user entry script there | Deploy the template in a test account |
-| The Collector configuration and the metric names in the dashboard | Start the Collector and compare |
+| Traces in Langfuse, and the dashboard in Grafana | Start the Collector with real Langfuse keys and open both |
+| The sizes and time limits for large repositories in `docs/deploy.md` | One run, with `kubectl top pod --containers` |
 
-Go to `propose` on a real repository only after the row on Sonar and the row on your code host.
+Go to `propose` on a real repository only after one issue has worked there, with your own Sonar and code host.

@@ -10,4 +10,4 @@ resources:
 images:
   # One place to change the version, or to point at your own registry with newName.
   - name: ghcr.io/acarmisc/remedy-agent
-    newTag: 0.0.2-runtime
+    newTag: 0.0.3-runtime

@@ -107,6 +107,8 @@ def test_server_refuses_to_start_open(monkeypatch: pytest.MonkeyPatch) -> None:
         ({"mission": "nightly", "post": False}, True),
         ({"mission": "nightly", "mode": "report"}, True),
         ({"mission": "look", "mode": "propose", "post": True}, True),
+        ({"mission": "nightly", "report_only": True}, True),
+        ({"mission": "look", "report_only": False}, True),
     ],
 )
 def test_callers_can_only_lower_the_mode(
@@ -124,6 +126,11 @@ def test_callers_can_only_lower_the_mode(
         (b"{", 400),
         (b"{}", 400),
         (b'{"mission": 3}', 400),
+        (b'{"mission": "nightly", "mode": "Report"}', 400),
+        (b'{"mission": "nightly", "mode": "report-only"}', 400),
+        (b'{"mission": "nightly", "post": "false"}', 400),
+        (b'{"mission": "nightly", "post": 0}', 400),
+        (b'{"mission": "nightly", "report_only": "yes"}', 400),
         (b'{"mission": "../etc/passwd"}', 404),
         (b'{"mission": "--output=/x"}', 404),
         (b'{"mission": "' + b"a" * 70_000 + b'"}', 400),

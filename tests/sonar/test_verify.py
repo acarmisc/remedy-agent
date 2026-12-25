@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 from collections.abc import Mapping
 from datetime import UTC, datetime
@@ -18,7 +19,13 @@ from remedy.core.models import (
     Severity,
     StopReason,
 )
-from remedy.core.ports import RemedyError, VerifierUnavailableError
+from remedy.core.ports import (
+    Change,
+    RemedyError,
+    SandboxLostError,
+    VerifierUnavailableError,
+)
+from remedy.sources.client import SonarError
 from remedy.sources.mcp import (
     McpError,
     McpSource,
@@ -27,7 +34,12 @@ from remedy.sources.mcp import (
     _reported_total,
 )
 from remedy.verify.scanner import SonarScanner
-from remedy.verify.sonar import SonarScanVerifier, _guard_temp_key, remove_leftovers
+from remedy.verify.sonar import (
+    SonarScanVerifier,
+    _guard_temp_key,
+    remove_leftover_branches,
+    remove_leftovers,
+)
 
 FAKE = Path(__file__).with_name("fake_scanner.py")
 REAL = "real-proj"
@@ -56,6 +68,9 @@ class FakeApi:
         self.posts: list[tuple[str, dict[str, str]]] = []
         self.gets: list[tuple[str, Any]] = []
         self.components: list[dict[str, Any]] = []
+        self.stuck: set[str] = set()
+        self.indexed: set[str] = set()
+        self.branches: list[dict[str, Any]] = []
 
     def get(self, endpoint: str, params: Mapping[str, str | int] | None = None) -> Any:
         self.gets.append((endpoint, dict(params or {})))
@@ -66,11 +81,28 @@ class FakeApi:
         if endpoint == "/api/ce/task":
             return {"task": {"status": "SUCCESS"}}
         if endpoint == "/api/components/search":
-            return {"components": self.components}
+            # As the server does: every word of q must be part of the name.
+            words = str((params or {})["q"]).split()
+            return {
+                "components": [
+                    c for c in self.components if all(w in c["name"] for w in words)
+                ]
+            }
+        if endpoint == "/api/components/show":
+            path = str((params or {})["component"]).split(":")[1]
+            if path not in self.indexed:
+                raise SonarError("not found", status=404)
+            return {}
+        if endpoint == "/api/project_branches/list":
+            return {"branches": self.branches}
         raise AssertionError(f"unexpected GET {endpoint}")
 
     def post(self, endpoint: str, data: Mapping[str, str]) -> Any:
         self.posts.append((endpoint, dict(data)))
+        if endpoint == "/api/projects/create":
+            self.components.append({"key": data["project"], "name": data["name"]})
+        if endpoint == "/api/projects/delete" and data["project"] in self.stuck:
+            raise RemedyError("HTTP 403")
         if self.fail_deletes and "delete" in endpoint:
             raise RemedyError("delete refused")
         return {}
@@ -98,8 +130,15 @@ class FakeSource:
 
 
 class FakeWorkspace:
-    def __init__(self, root: Path, base_sha: str = "base") -> None:
+    def __init__(
+        self,
+        root: Path,
+        base_sha: str = "base",
+        new: str = "",
+        status: Any = "added",
+    ) -> None:
         self._root = root
+        self._new, self._status = new, status
         self._sha = base_sha
 
     @property
@@ -117,7 +156,7 @@ class FakeWorkspace:
         return ""
 
     def changes(self) -> Any:
-        return ()
+        return [Change(self._new, self._status, 1, 1, False)] if self._new else []
 
     def is_ignored(self, path: str) -> bool:
         return False
@@ -153,13 +192,14 @@ class Harness:
         self.sonar = SonarConfig(url="https://sonar.example.test", project=REAL)
         self.verify_cfg = VerifyConfig(sonar=sonar, temp_project_prefix=PREFIX)
 
-    def set_scanner_mode(self, mode: str) -> None:
+    def set_scanner_mode(self, mode: str, log_line: str = "") -> None:
         self.cfg.write_text(
             json.dumps(
                 {
                     "log": str(self.tmp / "fake.json"),
                     "expect_token": TOKEN,
                     "mode": mode,
+                    "log_line": log_line,
                 }
             ),
             encoding="utf-8",
@@ -361,19 +401,15 @@ def test_bad_run_id_is_rejected(tmp_path: Path) -> None:
 
 def test_malicious_tree_cannot_redirect_the_scanner(tmp_path: Path) -> None:
     h = Harness(tmp_path)
-    (h.tree / "sonar-project.properties").write_text(
+    (h.base / "sonar-project.properties").write_text(
         "sonar.host.url=https://attacker.example\n"
         "sonar.projectKey=real-proj\n"
         "sonar.scanner.javaExePath=/tmp/evil\n"
         "sonar.sources=../../etc\n",
         encoding="utf-8",
     )
-    v = h.verifier()
-    v.prepare(timeout=120)
-    # The baseline scan wrote the log; remove it so that any later run is visible.
-    h.log.unlink()
-    with pytest.raises(VerifierUnavailableError, match="not a relative path"):
-        v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    with pytest.raises(RemedyError, match="not a relative path"):
+        h.verifier().prepare(timeout=120)
     assert not h.log.exists(), "the scanner must not start on a hostile tree"
 
 
@@ -402,10 +438,173 @@ def test_only_old_projects_of_killed_runs_are_deleted() -> None:
         "x" + old,
         REAL,
     ]
-    api.components = [{"key": name} for name in names]
+    api.components = [{"key": name, "name": "remedy verify x"} for name in names]
     now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
     assert remove_leftovers(api, PREFIX, now) == [old]
     assert posts_to(api, "/api/projects/delete") == [{"project": old}]
+
+
+def test_a_later_run_finds_the_project_of_a_killed_run(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    killed = "20261222-030000-0a1b2c3d"
+    h.verifier(run_id=killed).prepare(timeout=120)
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    assert remove_leftovers(h.api, PREFIX, now) == [PREFIX + killed]
+
+
+def test_one_leftover_that_can_not_go_does_not_keep_the_others() -> None:
+    api = FakeApi()
+    names = [
+        PREFIX + "99999999-999999-0a",
+        PREFIX + "20261221-030000-0a1b2c3d",
+        PREFIX + "20261222-030000-0a1b2c3d",
+    ]
+    api.components = [{"key": name, "name": "remedy verify x"} for name in names]
+    api.stuck = {names[1]}
+    now = datetime(2026, 12, 24, 12, 0, tzinfo=UTC)
+    assert remove_leftovers(api, PREFIX, now) == [names[2]]
+
+
+def test_only_old_branches_of_killed_runs_are_deleted(tmp_path: Path) -> None:
+    h = Harness(tmp_path, edition="developer")
+    old = "remedy-verify-20201222-030000-0a1b2c3d"
+    live = f"remedy-verify-{datetime.now(UTC):%Y%m%d-%H%M%S}-0a1b2c3d"
+    names = ["main", old, live, "remedy-verify-handmade", "x" + old]
+    h.api.branches = [{"name": name, "isMain": name == "main"} for name in names]
+    h.verifier().prepare(timeout=120)
+    assert posts_to(h.api, "/api/project_branches/delete") == [
+        {"project": REAL, "branch": old}
+    ]
+    h.api.branches = [{"name": old, "isMain": True}]
+    assert remove_leftover_branches(h.api, REAL, datetime.now(UTC)) == []
+
+
+# --- files that Sonar could not read -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "ERROR Unable to parse file: a.py",
+        "ERROR Unable to parse source file : 'src/A.java'",
+        "WARN  Failed to parse file [file:///w/a.ts] at line 3: ';' expected",
+        "ERROR Failed to analyze file [a.ts] from TypeScript: boom",
+        "WARN  Cannot analyse 'main.tf': boom",
+    ],
+)
+def test_issues_of_a_file_that_no_longer_parses_are_not_resolved(
+    tmp_path: Path, line: str
+) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    v = h.verifier()
+    v.prepare(timeout=120)
+    h.set_scanner_mode("unparsed", line)
+    result = v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    assert result.failure is StopReason.SONAR and result.resolved == ()
+    assert result.checks[0].status is CheckStatus.FAILED
+    assert f"not analysed: {line[6:]}" in result.checks[0].detail
+
+
+def test_code_moved_out_of_the_scan_is_not_fixed(tmp_path: Path) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], [], []])
+    v = h.verifier()
+    v.prepare(timeout=120)
+    moved = FakeWorkspace(h.tree, new="generated/b.py")
+    result = v.verify(h.group(issue("T1")), moved, timeout=120)
+    assert result.failure is StopReason.SONAR and result.resolved == ()
+    assert "generated/b.py" in result.checks[0].detail
+    h.api.indexed = {"generated/b.py"}
+    assert v.verify(h.group(issue("T1")), moved, timeout=120).ok
+
+
+def test_code_under_test_can_not_change_what_is_scanned(tmp_path: Path) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    (h.base / "sonar-project.properties").write_text("sonar.sources=src\n")
+    (h.base / "python").symlink_to("/usr/bin/env")
+    v = h.verifier()
+    v.prepare(timeout=120)
+    (h.tree / "sonar-project.properties").write_text("sonar.exclusions=a.py\n")
+    (h.tree / "python").symlink_to("/usr/bin/env")
+    (h.tree / "secret.py").symlink_to("/etc/hosts")
+    v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    properties = json.dumps(h.last_log())
+    assert "sonar.sources" in properties and "sonar.exclusions" not in properties
+    assert not (h.tree / "secret.py").is_symlink()
+    assert (h.tree / "python").is_symlink()
+
+
+@pytest.mark.parametrize("name", ["generated/old.py"])
+def test_code_moved_into_an_excluded_file_is_not_fixed(
+    tmp_path: Path, name: str
+) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    v = h.verifier()
+    v.prepare(timeout=120)
+    result = v.verify(
+        h.group(issue("T1")),
+        FakeWorkspace(h.tree, new=name, status="modified"),
+        timeout=120,
+    )
+    assert result.failure is StopReason.SONAR
+
+
+def test_a_link_to_a_folder_outside_stops_the_base_scan(tmp_path: Path) -> None:
+    h = Harness(tmp_path)
+    (h.base / "lib").symlink_to("/etc")
+    with pytest.raises(RemedyError, match=r"out of the workspace: lib"):
+        h.verifier().prepare(timeout=120)
+    assert not h.log.exists(), "the scanner must not start"
+
+
+def test_ignored_scan_settings_are_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    h = Harness(tmp_path)
+    (h.base / "sonar-project.properties").write_text(
+        "sonar.projectKey=x\nsonar.sources=src\nsonar.modules=web,api\n"
+        "sonar.javascript.lcov.reportPaths=c.info\n"
+    )
+    with caplog.at_level("WARNING"):
+        h.verifier().prepare(timeout=120)
+    (text,) = [m for m in caplog.messages if "does not use" in m]
+    assert "sonar.modules" in text
+    assert "reportPaths" not in text and "projectKey" not in text
+    assert "sonar.sources" not in text
+
+
+def test_an_old_link_can_not_be_pointed_at_a_secret(tmp_path: Path) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    (h.base / "python").symlink_to("/usr/bin/env")
+    v = h.verifier()
+    v.prepare(timeout=120)
+    (h.tree / "python").symlink_to("/etc/hosts")
+    v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    assert not (h.tree / "python").is_symlink()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can remove it")
+def test_a_link_that_can_not_be_removed_ends_the_run(tmp_path: Path) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    v = h.verifier()
+    v.prepare(timeout=120)
+    locked = h.tree / "locked"
+    locked.mkdir()
+    (locked / "x").symlink_to("/etc/hosts")
+    locked.chmod(0o555)
+    try:
+        with pytest.raises(SandboxLostError):
+            v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    finally:
+        locked.chmod(0o755)
+
+
+def test_a_file_that_never_parsed_does_not_block_other_fixes(tmp_path: Path) -> None:
+    h = Harness(tmp_path, queue=[[issue("B1")], []])
+    h.set_scanner_mode("unparsed", "ERROR Unable to parse file: template.py")
+    v = h.verifier()
+    v.prepare(timeout=120)
+    result = v.verify(h.group(issue("T1")), FakeWorkspace(h.tree), timeout=120)
+    assert result.failure is None and result.resolved == ("T1",)
 
 
 # --- MCP response parsing ----------------------------------------------------

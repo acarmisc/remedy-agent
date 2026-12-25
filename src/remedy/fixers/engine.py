@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any, Final, Literal
 
+from botocore.config import Config as BotocoreConfig
 from strands import Agent
 from strands.hooks import HookProvider
 from strands.models.bedrock import BedrockModel
@@ -33,6 +34,9 @@ from remedy.fixers.tools import TOOL_NAMES
 Engine = Literal["harness", "sdk"]
 CONTEXT_TOOL: Final = "retrieve_context"
 AGENT_NAME: Final = "remedy"
+# A stalled call sees neither the deadline nor SIGTERM. Two of these must fit in the
+# grace period of the pod, with time left to delete the temporary Sonar project.
+MODEL_SILENCE_SECONDS: Final = 90.0
 TraceAttributes = Mapping[str, str | int | float | bool]
 
 
@@ -56,6 +60,10 @@ def make_model(config: ModelConfig, model_id: str, tags: Sequence[str]) -> Model
             max_tokens=config.max_output_tokens,
             cache_config=CacheConfig(strategy="auto"),
             context_window_limit=config.context_window,
+            boto_client_config=BotocoreConfig(
+                read_timeout=MODEL_SILENCE_SECONDS,
+                retries={"total_max_attempts": 2, "mode": "standard"},
+            ),
         )
     api_key = require_secret(Secret.LLM_API_KEY)
     params: dict[str, Any] = {"max_tokens": config.max_output_tokens}
@@ -68,7 +76,12 @@ def make_model(config: ModelConfig, model_id: str, tags: Sequence[str]) -> Model
             ]
         params["extra_body"] = extra
     return OpenAIModel(
-        client_args={"base_url": config.base_url, "api_key": api_key},
+        client_args={
+            "base_url": config.base_url,
+            "api_key": api_key,
+            "timeout": MODEL_SILENCE_SECONDS,
+            "max_retries": 1,
+        },
         model_id=model_id,
         params=params,
         context_window_limit=config.context_window,

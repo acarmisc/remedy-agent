@@ -18,6 +18,7 @@ from remedy.core.models import (
     CheckResult,
     CheckStatus,
     FixResult,
+    Issue,
     IssueGroup,
     PullRequest,
     PullRequestState,
@@ -37,23 +38,35 @@ from remedy.core.ports import (
     FixRequest,
     IssueSource,
     RemedyError,
+    SandboxLostError,
     SonarVerifier,
     Telemetry,
+    UnmeteredError,
     VerifierUnavailableError,
     Workspace,
 )
-from remedy.core.select import group, known_issues, select
+from remedy.core.select import fingerprint, group, known_issues, select
 
 log = logging.getLogger(__name__)
 
 _ENDS_RUN = {StopReason.CANCELLED, StopReason.TIME_BUDGET, StopReason.COST_BUDGET}
 _ENDS_GROUP = _ENDS_RUN | {StopReason.DECLINED, StopReason.TOKEN_BUDGET}
+_CUT_CALL = {StopReason.ERROR, StopReason.TIME_BUDGET, StopReason.CANCELLED}
+_USED_UP = {StopReason.TIME_BUDGET, StopReason.COST_BUDGET, StopReason.TOKEN_BUDGET}
 _NOT_THE_ISSUES_FAULT = _ENDS_RUN | {
     StopReason.TOKEN_BUDGET,
     StopReason.PR_CAP,
     StopReason.ALREADY_CLAIMED,
     StopReason.ERROR,
 }
+
+
+def _worth_remembering(reason: StopReason | None, budget: RunBudget) -> bool:
+    """A group that used up its own tokens would do it again every night, and keep the
+    issues behind it from ever being selected."""
+    if reason in _USED_UP:
+        return budget.group_had_its_share()
+    return reason not in _NOT_THE_ISSUES_FAULT
 
 
 @dataclass(frozen=True)
@@ -88,7 +101,9 @@ class Run:
             except RemedyError as exc:
                 # Details can quote repository output; they belong in the result only.
                 log.error("run failed: %s", str(exc).partition("\n")[0])
-                state.fail(str(exc))
+                late = state.budget.seconds_left() <= 0
+                hint = "budget.minutes_per_run is used up: " if late else ""
+                state.fail(f"{hint}{exc}")
             except Exception as exc:
                 log.exception("run failed unexpectedly")
                 state.fail(f"unexpected {type(exc).__name__}")
@@ -124,18 +139,23 @@ class Run:
             attempts = self.host.load_attempts()
             self._report_totals(pull_requests)
         with self.telemetry.span("select"):
-            issues = self.source.search()
-            known = known_issues(pull_requests, attempts, self.mission, self.now())
-            selected, state.skipped = select(issues, self.mission, known)
-        state.selected = len(selected)
-        state.groups = group(selected, self.mission.group)
-        self.telemetry.issues("selected", len(selected))
+            state.known = known_issues(
+                pull_requests, attempts, self.mission, self.now()
+            )
+            self._choose(state, self.source.search())
+        self.telemetry.issues("selected", state.selected)
         self.telemetry.issues("skipped", len(state.skipped))
         if self.mission.mode is Mode.REPORT or not state.groups:
             return
         if self.host is None:
             raise RemedyError("propose mode needs credentials for the code host")
-        self._propose_all(self.host, state, pull_requests, list(attempts))
+        self._propose_all(self.host, state, pull_requests)
+
+    def _choose(self, state: _State, issues: Sequence[Issue]) -> None:
+        state.issues = issues
+        selected, state.skipped = select(issues, self.mission, state.known)
+        state.selected = len(selected)
+        state.groups = group(selected, self.mission.group)
 
     def _report_totals(self, pull_requests: Sequence[PullRequest]) -> None:
         totals = dict.fromkeys((s.value for s in PullRequestState), 0)
@@ -148,7 +168,6 @@ class Run:
         host: CodeHost,
         state: _State,
         pull_requests: Sequence[PullRequest],
-        attempts: list[Attempt],
     ) -> None:
         open_now = sum(p.state is PullRequestState.OPEN for p in pull_requests)
         slots = self.mission.delivery.max_open_prs - open_now
@@ -157,25 +176,82 @@ class Run:
                 self._finish(state, _skipped(item, StopReason.PR_CAP))
             state.stop = StopReason.PR_CAP
             return
-        failures: list[Outcome] = []
         with host.checkout(state.base_sha) as workspace:
             # The mission may have been narrowed since the run was set up.
             tools = self.make_tools(self.mission, workspace)
             try:
                 self._prepare(tools, workspace, state.budget)
+                self._drop_unprovable(tools, state)
+                self._drop_claimed(host, state)
                 for item in state.groups:
                     outcome = self._next(host, state, tools, workspace, item, slots)
                     self._finish(state, outcome)
                     slots -= outcome.status == "proposed"
-                    if (
-                        outcome.status == "failed"
-                        and outcome.reason not in _NOT_THE_ISSUES_FAULT
+                    if outcome.status == "failed" and _worth_remembering(
+                        outcome.reason, state.budget
                     ):
-                        failures.append(outcome)
+                        state.failures.append(outcome)
+                if state.unverified is not None and state.stop is None:
+                    state.fail(state.unverified.detail)
             finally:
                 if tools.sonar is not None:
                     tools.sonar.close()
-                self._remember(host, attempts, failures)
+                self._remember(host, state.failures)
+
+    def _drop_unprovable(self, tools: Tools, state: _State) -> None:
+        if tools.sonar is None:
+            return
+        chosen = [issue for item in state.groups for issue in item.issues]
+        found = tools.sonar.provable(state.issues)
+        kept = {issue.key for issue in found}
+        lost = [issue for issue in chosen if issue.key not in kept]
+        if not lost:
+            state.issues = found
+            return
+        # Choose again, or these would take the places of the others every night.
+        self._choose(state, found)
+        if not state.groups:
+            raise RemedyError(
+                "the scan of the base branch finds none of the selected issues: the "
+                "analysis of the project is old, or its settings are different"
+            )
+        state.skipped += [
+            SkippedIssue(
+                key=issue.key,
+                rule=issue.rule,
+                path=issue.path,
+                reason="not in the scan of the base branch",
+            )
+            for issue in lost
+        ]
+
+    def _drop_claimed(self, host: CodeHost, state: _State) -> None:
+        """Find branches without a pull request before the model is paid."""
+        left: list[str] = []
+        free: set[str] = set()
+        while True:
+            taken = []
+            for item in state.groups:
+                branch = pr_text.branch_name(self.mission.delivery.branch_prefix, item)
+                if branch not in free and host.branch_exists(branch):
+                    taken.append((item, branch))
+                free.add(branch)
+            if not taken:
+                break
+            for item, branch in taken:
+                log.warning("branch %s has no open pull request: delete it", branch)
+                left.append(branch)
+                state.known.update(
+                    dict.fromkeys(item.fingerprints, _branch_left(branch))
+                )
+            already = state.skipped
+            self._choose(state, state.issues)
+            state.skipped += [s for s in already if s not in state.skipped]
+        if left and not state.groups:
+            raise RemedyError(
+                "nothing left to fix: these branches have no open pull request, "
+                "delete them: " + ", ".join(sorted(left))
+            )
 
     def _next(
         self,
@@ -196,20 +272,35 @@ class Run:
             return _skipped(item, state.stop)
         if slots <= 0:
             return _skipped(item, StopReason.PR_CAP)
+        if state.tried & set(item.fingerprints):
+            return _skipped(item, StopReason.ALREADY_CLAIMED)
+        state.tried |= set(item.fingerprints)
         with self.telemetry.span("group", group_id=item.id, rule=item.rules[0]):
             try:
                 outcome = self._group(host, state.budget, tools, workspace, item)
             except RemedyError as exc:
-                if isinstance(exc, VerifierUnavailableError):
-                    state.fail(str(exc))
-                log.warning("group %s failed: %s", item.id, exc)
+                reason = StopReason.ERROR
+                unavailable = isinstance(exc, VerifierUnavailableError)
+                if unavailable:
+                    reason = self._why(reason, state.budget)
+                log.warning("group %s failed: %s", item.id, str(exc).partition("\n")[0])
                 outcome = Outcome(
                     group=item,
                     status="failed",
-                    reason=StopReason.ERROR,
+                    reason=reason,
                     detail=str(exc),
                     usage=state.budget.group_usage,
                 )
+                broken = unavailable and reason is StopReason.ERROR
+                if isinstance(exc, SandboxLostError | UnmeteredError):
+                    state.fail(str(exc))
+                elif broken:
+                    if state.unverified is not None:
+                        state.fail(str(exc))
+                    state.unverified = outcome
+                if broken or exc.refused or isinstance(exc, SandboxLostError):
+                    # The change may be the cause. It must not come first every night.
+                    state.failures.append(outcome)
             except Exception as exc:
                 log.exception("group %s failed unexpectedly", item.id)
                 outcome = Outcome(
@@ -219,8 +310,18 @@ class Run:
                     detail=f"unexpected {type(exc).__name__}",
                     usage=state.budget.group_usage,
                 )
-        if outcome.reason in _ENDS_RUN:
+        if outcome.reason in _ENDS_RUN or (
+            # The run had too little left for a whole group. The next ones get less.
+            outcome.reason is StopReason.TOKEN_BUDGET
+            and not state.budget.group_had_its_share()
+        ):
             state.stop = outcome.reason
+        if (
+            state.unverified is not None
+            and outcome.verification is not None
+            and outcome.verification.sonar_verified
+        ):
+            state.unverified = None
         return outcome
 
     def _finish(self, state: _State, outcome: Outcome) -> None:
@@ -271,8 +372,8 @@ class Run:
         workspace: Workspace,
         item: IssueGroup,
     ) -> Outcome:
-        rules = {key: self.source.rule(key) for key in item.rules}
         budget.start_group()
+        rules = {key: self.source.rule(key) for key in item.rules}
         reason, detail, feedback, previous = StopReason.NO_CHANGE, "", "", ""
         verification: Verification | None = None
         attempt = 0
@@ -306,6 +407,13 @@ class Run:
             budget.spend(fixed.usage)
             if model_id:
                 self.telemetry.usage(model_id, fixed.usage)
+                # A call that failed or was cut counts as a turn, and has no tokens.
+                answered = fixed.usage.turns > (fixed.stop in _CUT_CALL)
+                if answered and not fixed.usage.total_tokens:
+                    raise UnmeteredError(
+                        "the model endpoint does not report token usage, so the "
+                        "budget cannot limit it"
+                    )
             if fixed.stop is not None:
                 reason, detail = fixed.stop, fixed.summary
                 if fixed.stop in _ENDS_GROUP:
@@ -490,24 +598,23 @@ class Run:
                     approved_diff=approved_diff,
                 )
         except BranchExistsError:
-            return outcome.model_copy(
-                update={
-                    "detail": f"branch {branch} exists; delete it if no run is active"
-                }
-            )
+            return outcome.model_copy(update={"detail": _branch_left(branch)})
         self.telemetry.pull_request_opened()
         return outcome.model_copy(
             update={"status": "proposed", "reason": None, "pull_request": pull_request}
         )
 
-    def _remember(
-        self, host: CodeHost, attempts: list[Attempt], failures: Sequence[Outcome]
-    ) -> None:
+    def _remember(self, host: CodeHost, failures: Sequence[Outcome]) -> None:
         if not failures:
             return
-        known = {a.fingerprint: a for a in attempts}
+        try:
+            # Read again: another mission may have written since this run started.
+            known = {a.fingerprint: a for a in host.load_attempts()}
+        except RemedyError as exc:
+            log.warning("could not save failed attempts: %s", exc)
+            return
         for outcome in failures:
-            for print_ in outcome.group.fingerprints:
+            for print_ in _at_fault(outcome):
                 before = known.get(print_)
                 known[print_] = Attempt(
                     fingerprint=print_,
@@ -525,15 +632,37 @@ class Run:
 class _State:
     budget: RunBudget
     base_sha: str = ""
+    issues: Sequence[Issue] = ()
+    known: dict[str, str] = field(default_factory=dict)
     selected: int = 0
     skipped: list[SkippedIssue] = field(default_factory=list)
     groups: list[IssueGroup] = field(default_factory=list)
     outcomes: list[Outcome] = field(default_factory=list)
     stop: StopReason | None = None
     error: str = ""
+    failures: list[Outcome] = field(default_factory=list)
+    """To remember: they are not tried again for some days."""
+    unverified: Outcome | None = None
+    """The last group whose scan could not run, until another one's does."""
+    tried: set[str] = field(default_factory=set)
+    """Identical lines have one fingerprint, and can fill more than one group."""
 
     def fail(self, message: str) -> None:
         self.stop, self.error = StopReason.ERROR, message
+
+
+def _at_fault(outcome: Outcome) -> set[str]:
+    """Only the issues that stayed open, so that the next run can fix the others."""
+    done = outcome.verification
+    if outcome.reason is StopReason.SONAR and done is not None and not done.introduced:
+        left = {fingerprint(i) for i in outcome.group.issues if i.key in done.remaining}
+        if left:
+            return left
+    return set(outcome.group.fingerprints)
+
+
+def _branch_left(branch: str) -> str:
+    return f"branch {branch} exists; delete it if no run is active"
 
 
 def _skipped(item: IssueGroup, reason: StopReason) -> Outcome:

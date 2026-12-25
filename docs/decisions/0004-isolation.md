@@ -15,5 +15,8 @@ Related choices:
   verification, nothing is committed.
 - The Sonar scanner holds a token, so it never compiles or runs the repository. It parses files only.
 - The sidecar shares the pod's network. Limit egress with the network policy.
+- Files that git ignores, such as `node_modules` and `dist`, stay between the groups of one run, because
+  installing again for each would be too slow. Code run for one group can change what the next is tested
+  with. Use a build command that cleans its output, and rely on the pipeline of the pull request.
 - Sandboxed code can still falsify its own test output. That is why pull requests are
   drafts and list the evidence.

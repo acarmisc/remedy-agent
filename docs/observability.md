@@ -43,11 +43,20 @@ prometheus exporter produces; the dashboard and alerts use the Prometheus names.
 | `remedy.last_success` | gauge, s | | `remedy_last_success_seconds` | Unix time of the last successful run |
 
 Counters are exported as deltas. The Collector's `deltatocumulative` processor keeps the
-running total, so a job restart does not reset a series.
+running total, so a job restart does not reset a series. This needs the same
+`service.instance.id` in every run, so the agent sets it to the mission name.
 
-Open point: the Prometheus name of the cost counter (`remedy_llm_cost_USD_total`) assumes the
-Collector keeps the unit token `USD` unchanged. This was not verified against a running
-Collector in the authoring session.
+These names were compared with the output of a running Collector, versions 0.131.0 and 0.167.0.
+The alert rules pass `promtool` 3.5.0. Not tried: the export to Langfuse, and the dashboard in Grafana.
+
+Limits to know when you read the numbers:
+
+- `increase()` does not count the first value of a new series. The first run after a Collector
+  restart, and the first failure of a mission, are missing from the counts.
+- The Collector keeps totals in memory. After a restart `remedy_last_success_seconds` is absent
+  until the next success, and `RemedyNoSuccessfulRun` stays silent. Alert on failed Kubernetes Jobs too.
+- `RemedyNoSuccessfulRun` expects a run from Monday to Friday. Change it for another schedule.
+- Cost is 0 unless the mission sets `model.prices`, and then `RemedyCostSpike` never fires.
 
 ## Content capture
 
@@ -73,6 +82,32 @@ Turning capture on sends prompts and code to the trace backend. Do this only whe
 allowed.
 
 ## Deployment
+
+### Kubernetes
+
+With the Helm chart set `telemetry.otlpEndpoint`. With the plain manifests add this to the `patches` of
+your `kustomization.yaml`:
+
+```yaml
+  - target: {kind: CronJob, name: remedy}
+    patch: |-
+      - op: add
+        path: /spec/jobTemplate/spec/template/spec/containers/0/env/-
+        value: {name: OTEL_EXPORTER_OTLP_ENDPOINT, value: "http://otel-collector.observability:4318"}
+```
+
+The network policy blocks port 4318 until you allow it. In the plain manifests add this egress rule,
+with the namespace of your Collector. The chart's `networkPolicy.egress` takes only CIDR ranges.
+
+```yaml
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: observability}
+      ports:
+        - {port: 4318, protocol: TCP}
+```
+
+Without it the run still works, but no telemetry arrives.
 
 ### AKS (own backend)
 

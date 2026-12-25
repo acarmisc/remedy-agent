@@ -18,7 +18,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 Json = Any
 SLUG = "acme/demo"
-BACKEND = "/usr/lib/git-core/git-http-backend"
+BACKEND = (
+    subprocess.check_output(["git", "--exec-path"], text=True).strip()
+    + "/git-http-backend"
+)
 
 SCANNER = r"""#!{python}
 import json, os, subprocess, sys, urllib.request

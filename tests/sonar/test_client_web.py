@@ -67,6 +67,24 @@ def test_get_retries_transient_then_succeeds() -> None:
     assert calls["n"] == 3
 
 
+@pytest.mark.parametrize(
+    ("status", "user", "warned"),
+    [
+        (200, {"permissions": {"global": ["admin", "scan"]}}, True),
+        (200, {"permissions": {"global": ["provisioning", "scan"]}}, False),
+        (200, {"isLoggedIn": False}, False),
+        (403, {}, False),
+    ],
+)
+def test_an_administrator_token_is_reported_and_never_blocks(
+    caplog: pytest.LogCaptureFixture, status: int, user: dict[str, Any], warned: bool
+) -> None:
+    with make_client(lambda _: httpx.Response(status, json=user)) as client:
+        client.warn_if_admin("SONAR_TOKEN")
+    assert ("SONAR_TOKEN can administer" in caplog.text) is warned
+    assert TOKEN not in caplog.text
+
+
 def test_post_is_never_retried() -> None:
     calls = {"n": 0}
 

@@ -86,10 +86,42 @@ def test_only_work_and_socket_are_shared_by_both_containers(example: Path) -> No
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.name)
 def test_grace_period_and_deadline_fit_the_run_budget(example: Path) -> None:
     for name, spec in _pod_specs(_render(example)):
-        assert spec["terminationGracePeriodSeconds"] == 120, name
+        assert spec["terminationGracePeriodSeconds"] == 300, name
     for doc in _render(example):
         if doc.get("kind") == "CronJob":
             assert doc["spec"]["jobTemplate"]["spec"]["activeDeadlineSeconds"] >= 5460
+
+
+@pytest.mark.parametrize(
+    ("where", "minutes", "renders"),
+    [
+        ("config", 110, True),
+        ("config", 111, False),
+        ("defaults", 111, False),
+    ],
+)
+def test_a_deadline_shorter_than_the_budget_fails_to_render(
+    tmp_path: Path, where: str, minutes: int, renders: bool
+) -> None:
+    budget = {"budget": {"minutes_per_run": minutes}}
+    config = {"mission": "smoke", "verify": {"isolation": "sidecar"}}
+    config |= {"sonar": {"url": "https://sonar.example.com", "project": "p"}}
+    config |= {"repo": {"slug": "a/b"}} | (budget if where == "config" else {})
+    values: dict[str, Any] = {
+        "missions": {"smoke": {"schedule": "0 6 * * *", "config": config}},
+        "defaults": budget if where == "defaults" else {},
+    }
+    file = tmp_path / "values.yaml"
+    file.write_text(yaml.safe_dump(values), encoding="utf-8")
+    assert HELM is not None
+    result = subprocess.run(
+        [HELM, "template", "remedy", str(CHART), "-f", str(file)],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert (result.returncode == 0) is renders, result.stderr
+    assert renders or "activeDeadlineSeconds" in result.stderr
 
 
 @pytest.mark.parametrize("example", EXAMPLES, ids=lambda p: p.name)

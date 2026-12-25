@@ -41,6 +41,7 @@ def request_for(base: Path) -> ScanRequest:
         project_key="tmp-remedy-cancel",
         base_dir=base,
         host_url="https://sonar.example.test",
+        repo_properties={},
     )
 
 

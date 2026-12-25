@@ -24,7 +24,7 @@ from remedy.core.models import (
     PullRequest,
     PullRequestState,
 )
-from remedy.core.ports import BranchExistsError, Workspace
+from remedy.core.ports import BranchExistsError, RemedyError, Workspace
 from remedy.vcs.auth import TokenProvider
 from remedy.vcs.errors import NotFoundError, VcsError
 from remedy.vcs.git import clone
@@ -199,6 +199,14 @@ class GitHubHost:
             )
         return tuple(found)
 
+    def branch_exists(self, branch: str) -> bool:
+        ref = f"/repos/{self._repo.slug}/git/ref/heads/{quote(branch, safe='/')}"
+        try:
+            self._get(ref)
+        except NotFoundError:
+            return False
+        return True
+
     def propose(
         self,
         workspace: Workspace,
@@ -262,10 +270,11 @@ class GitHubHost:
         except VcsError as exc:
             if "already exists" in str(exc).lower():
                 raise BranchExistsError(f"branch {branch} already exists") from None
-            raise
+            if not exc.outcome_unknown or not self._ref_is(branch, commit):
+                raise
         try:
             pull = self._open_pull_request(branch, title, full_body)
-        except VcsError:
+        except RemedyError:
             self._delete_ref(branch)
             raise
         number = int(pull["number"])
@@ -297,7 +306,35 @@ class GitHubHost:
                     "this repository does not support draft pull requests: "
                     "set delivery.draft to false to open them ready for review"
                 ) from exc
-            raise
+            # Deleting the branch would close a pull request that does exist, and
+            # closed means "a person refused this fix".
+            own = self._own_pull_request(branch) if exc.outcome_unknown else None
+            if own is None:
+                raise
+            return own
+
+    def _own_pull_request(self, branch: str) -> dict[str, Any] | None:
+        slug = self._repo.slug
+        head = quote(f"{slug.partition('/')[0]}:{branch}", safe="")
+        for raw in self._get(f"/repos/{slug}/pulls?state=open&head={head}"):
+            item = as_dict(raw)
+            marker = parse_marker(str(item.get("body") or ""))
+            if marker is not None and marker.run == self._run_id:
+                return item
+        return None
+
+    def _ref_is(self, branch: str, commit: str) -> bool:
+        """Whether a request whose answer was lost made our branch. An orphan branch
+        would block these issues in every later run."""
+        try:
+            ref = f"/repos/{self._repo.slug}/git/ref/heads/{quote(branch, safe='/')}"
+            found = as_dict(as_dict(self._get(ref)).get("object")).get("sha")
+        except NotFoundError:
+            return False
+        except VcsError as exc:
+            log.error("branch %s may be left behind: %s", branch, exc)
+            return False
+        return found == commit
 
     def _label(self, number: int) -> None:
         if not self._delivery.labels:
@@ -317,7 +354,9 @@ class GitHubHost:
                 f"/repos/{self._repo.slug}/git/refs/heads/{quote(branch, safe='/')}",
                 headers=self._auth(),
             )
-        except VcsError as exc:
+        except NotFoundError:
+            return
+        except RemedyError as exc:
             log.error(
                 "could not delete branch %s after a failed pull request: %s",
                 branch,
@@ -341,7 +380,8 @@ class GitHubHost:
         issue = self._status_issue()
         if issue is None:
             return ()
-        return parse_status(str(issue.get("body") or ""))
+        closed = issue.get("state") == "closed"
+        return parse_status(str(issue.get("body") or ""), closed=closed)
 
     def save_attempts(self, attempts: Sequence[Attempt]) -> None:
         if not self._delivery.status_issue:

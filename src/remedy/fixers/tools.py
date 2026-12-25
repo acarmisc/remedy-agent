@@ -90,8 +90,10 @@ def build_tools(state: ToolState) -> list[Any]:
         """
         pattern = check_glob(glob)
         found: list[str] = []
+        cut = False
         for scanned, rel in enumerate(state.files(), start=1):
             if scanned > MAX_SCAN_FILES:
+                cut = True
                 break
             if glob_matches(rel, pattern):
                 found.append(rel)
@@ -101,6 +103,8 @@ def build_tools(state: ToolState) -> list[Any]:
         body = "\n".join(shown) or "(no matches)"
         if len(found) > MAX_LIST_ENTRIES:
             body += f"\n[list cut at {MAX_LIST_ENTRIES} entries; use a narrower glob]"
+        if cut:
+            body += f"\n[only the first {MAX_SCAN_FILES} files were looked at]"
         return wrap_untrusted(body, source=f"list_files {glob}")
 
     @tool
@@ -181,7 +185,10 @@ def build_tools(state: ToolState) -> list[Any]:
         new_text = _normal(file.mixed, new)
         count = file.text.count(old_text)
         if count == 0:
-            raise FsError(_no_match(rel, file.text, old_text))
+            message = _no_match(rel, file.text, old_text)
+            if file.mixed and "\n" in old:
+                message += " This file mixes line endings: edit one line at a time."
+            raise FsError(message)
         if count > 1 and not replace_all:
             raise FsError(
                 f"old matches {count} times; add surrounding lines or set replace_all"
@@ -245,7 +252,9 @@ def build_tools(state: ToolState) -> list[Any]:
         Args:
             reason: One or two sentences with the concrete reason.
         """
-        cleaned = _CONTROL.sub(" ", reason).strip()[:MAX_REASON_CHARS]
+        # A lone surrogate cannot be written to the result of the run.
+        text = reason.encode("utf-8", "replace").decode("utf-8")
+        cleaned = _CONTROL.sub(" ", text).strip()[:MAX_REASON_CHARS]
         state.declined = cleaned or "no reason given"
         state.stop.set()
         return "declined; stop now"
@@ -312,13 +321,14 @@ def _normal(mixed: bool, text: str) -> str:
 
 
 def _no_match(rel: str, text: str, old: str) -> str:
-    probe = next((line.strip() for line in old.split("\n") if line.strip()), "")
+    # Cut: the comparison takes quadratic time.
+    probe = next((line.strip() for line in old.split("\n") if line.strip()), "")[:200]
     lines = text.split("\n")[:MAX_HINT_LINES]
     message = f"old text not found in {rel}"
     if probe:
         best_score, best_line = 0.0, 0
         for number, line in enumerate(lines, start=1):
-            score = difflib.SequenceMatcher(None, probe, line.strip()).ratio()
+            score = difflib.SequenceMatcher(None, probe, line.strip()[:200]).ratio()
             if score > best_score:
                 best_score, best_line = score, number
         if best_line and best_score >= 0.5:

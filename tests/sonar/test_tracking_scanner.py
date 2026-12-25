@@ -125,6 +125,14 @@ def test_each_before_issue_is_used_once_across_targets() -> None:
 # --- properties -------------------------------------------------------------
 
 
+def test_a_doubt_between_two_issues_is_not_a_fix() -> None:
+    ours = issue("T", line=40, hash_="t")
+    other = issue("O", line=10, hash_="o")
+    left = issue("N", line=70, hash_="n")
+    for before in ([ours, other], [other, ours]):
+        assert compare_detailed([ours], before, [left]).remaining == (ours,)
+
+
 def test_parse_handles_comments_separators_and_continuations() -> None:
     text = (
         "# comment\n"
@@ -200,6 +208,7 @@ def test_mission_may_not_override_mandatory_keys(tmp_path: Path) -> None:
         request = ScanRequest(
             project_key="tmp-remedy-x",
             base_dir=tmp_path,
+            repo_properties={},
             host_url="https://sonar.example.test",
             mission_properties={key: "evil"},
         )
@@ -213,6 +222,7 @@ def test_mandatory_keys_win_over_everything(tmp_path: Path) -> None:
     request = ScanRequest(
         project_key="tmp-remedy-x",
         base_dir=tmp_path,
+        repo_properties={},
         host_url="https://sonar.example.test",
         branch="remedy-verify-1",
         mission_properties={"sonar.exclusions": "**/gen/**"},
@@ -275,6 +285,7 @@ def request_for(base: Path) -> ScanRequest:
     return ScanRequest(
         project_key="tmp-remedy-run1",
         base_dir=base,
+        repo_properties=read_repo_properties(base),
         host_url="https://sonar.example.test",
         mission_properties={"sonar.javascript.lcov.reportPaths": "cov.info"},
     )
@@ -290,8 +301,8 @@ def test_scan_returns_task_id_and_keeps_token_out_of_argv(
 ) -> None:
     base = tmp_path / "tree"
     base.mkdir()
-    task = make_scanner(tmp_path).scan(request_for(base), timeout=60)
-    assert task == "task-1"
+    scan = make_scanner(tmp_path).scan(request_for(base), timeout=60)
+    assert scan.task_id == "task-1" and scan.unparsed == frozenset()
     log = json.loads(scan_env.read_text(encoding="utf-8"))
     assert TOKEN not in " ".join(log["argv"])
     assert log["env_token_matches"] is True
@@ -303,6 +314,26 @@ def test_scan_returns_task_id_and_keeps_token_out_of_argv(
     assert not any(
         p.name.startswith("remedy-scan-") for p in (tmp_path / "work").iterdir()
     )
+
+
+def test_a_log_that_can_not_be_checked_for_parse_errors_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "tree"
+    base.mkdir()
+    monkeypatch.setattr(scanner_module, "MAX_OUTPUT_BYTES", 50)
+    scanner = make_scanner(tmp_path, mode="unparsed", log_line="INFO " + "x" * 60)
+    with pytest.raises(ScanError, match="too much"):
+        scanner.scan(request_for(base), timeout=60)
+    quiet = ScanRequest(
+        project_key="tmp-remedy-run1",
+        base_dir=base,
+        repo_properties=read_repo_properties(base),
+        host_url="https://sonar.example.test",
+        mission_properties={"sonar.log.level": "ERROR"},
+    )
+    with pytest.raises(ScanError, match="not allowed"):
+        make_scanner(tmp_path).scan(quiet, timeout=60)
 
 
 def test_nonzero_exit_is_redacted(tmp_path: Path, scan_env: Path) -> None:

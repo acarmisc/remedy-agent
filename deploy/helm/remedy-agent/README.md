@@ -39,9 +39,10 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 | `secrets.existingSecret`, `secrets.keys` | `""`, `[]` | Keys from: SONAR_TOKEN, SONAR_SCAN_TOKEN, GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, GITHUB_TOKEN, GITLAB_TOKEN, LLM_API_KEY, API_TOKEN |
 | `serviceAccount.workloadIdentity` | disabled | Adds the client-id annotation. Enabling the pod label may mount the projected token into every container, the sidecar included. Check this on your cluster before enabling it. |
 | `podSecurity.agentUid`, `sidecarUid`, `fsGroup` | 10001, 10002, 10000 | Both containers can write `/work` through the shared group. |
-| `jobs.activeDeadlineSeconds` | 7200 | Hard stop for one run. |
+| `jobs.activeDeadlineSeconds` | 7200 | Hard stop for one run. The chart refuses a value under `budget.minutes_per_run` plus 10 minutes. |
+| `jobs.terminationGracePeriodSeconds` | 300 | Time to delete the temporary Sonar project after a stop. Spot nodes give less. |
 | `networkPolicy.egress` | `[]` (DNS only) | CIDR and port rules for GitHub, SonarQube and the LLM endpoint. |
-| `cilium.enabled`, `cilium.egressFqdns` | off | FQDN egress through a CiliumNetworkPolicy (Cilium only; 443/TCP). |
+| `cilium.enabled`, `cilium.egressFqdns` | off | FQDN egress through a CiliumNetworkPolicy (Cilium only; 443/TCP). Yarn 2 and later need `repo.yarnpkg.com`. |
 | `telemetry.otlpEndpoint`, `environment` | `""` | Sets OTEL_* variables. Prompt capture stays off unless a mission sets `telemetry.capture_content`. |
 | `serve.enabled` | off | One ClusterIP Deployment with the HTTP API, and MCP at `/mcp`. Needs the `API_TOKEN` secret. One replica: run state lives in the pod. |
 
@@ -52,8 +53,8 @@ Key Vault secret name). The chart then renders a SecretProviderClass.
 - Pod Security "restricted" fields on both containers: non-root uids, `readOnlyRootFilesystem`,
   `drop: [ALL]`, `RuntimeDefault` seccomp, `automountServiceAccountToken: false`,
   `shareProcessNamespace: false`.
-- `backoffLimit: 0`. Exit 2 (config) and exit 1 (run failed) do not retry. Node drains and
-  preemption do not spend the attempt (`podFailurePolicy`).
+- `backoffLimit: 0`. Exit 2 (config) and exit 1 (run failed) do not retry, and
+  neither does a node drain: a new pod would start with a new budget. The next schedule tries again.
 - `concurrencyPolicy: Forbid`, so two runs of one mission never overlap.
 - The sidecar's socket is group-writable (0660), so the agent can connect and nothing outside the pod can.
 
@@ -65,6 +66,9 @@ See `values-examples/gke.yaml`. Two things differ from other clusters:
   pods, so the network policy must allow it. Autopilot always uses NodeLocal DNSCache.
 - **Disk on Autopilot.** A container that asks for nothing gets 1 GiB, and the checkout, the installed
   packages and the scanner need more. Set `ephemeral-storage` for both containers.
+
+For sizes and time limits of a large repository see
+[the deployment guide](../../../docs/deploy.md#large-repositories).
 
 ## Known limits
 

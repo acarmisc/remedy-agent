@@ -87,7 +87,7 @@
         "w": 6,
         "h": 4
       },
-      "description": "Alert threshold: 26 hours.",
+      "description": "Alert threshold: 29 hours.",
       "targets": [
         {
           "refId": "A",

@@ -133,7 +133,22 @@ class _Output:
 def _has_exited(pid: int) -> bool:
     """True when the child exited. WNOWAIT keeps it a zombie, so its children still
     point at it and the sweep can find them."""
+    if sys.platform == "darwin" and sys.version_info < (3, 13):
+        return _has_exited_kqueue(pid)
     return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+
+
+if sys.platform == "darwin":
+
+    def _has_exited_kqueue(pid: int) -> bool:
+        """macOS has os.waitid only from Python 3.13. This does not reap either: the
+        pid stays ours, so killpg is safe and Popen.wait still gets the exit code. The
+        kernel answers for an exited child with an ESRCH event."""
+        exit_event = select.kevent(
+            pid, select.KQ_FILTER_PROC, select.KQ_EV_ADD, select.KQ_NOTE_EXIT
+        )
+        with contextlib.closing(select.kqueue()) as queue:
+            return bool(queue.control([exit_event], 1, 0))
 
 
 def _scan(marker: bytes) -> dict[int, tuple[int, str, bool]]:

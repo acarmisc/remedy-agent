@@ -227,4 +227,11 @@ class RunResult(Frozen):
         one that hit an error, such as a refused pull request, is."""
         broken = {StopReason.ERROR, StopReason.CANCELLED}
         reasons = {self.stop, *(o.reason for o in self.outcomes)}
-        return self.error == "" and not reasons & broken
+        used_up = self.stop in {
+            StopReason.TIME_BUDGET,
+            StopReason.COST_BUDGET,
+            StopReason.TOKEN_BUDGET,
+        }
+        # Otherwise a budget that is too small for one issue looks healthy for ever.
+        starved = used_up and all(o.status != "proposed" for o in self.outcomes)
+        return self.error == "" and not reasons & broken and not starved

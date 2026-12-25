@@ -71,11 +71,20 @@ def _match(
     return matched
 
 
+def in_baseline(target: Sequence[Issue], before: Sequence[Issue]) -> list[Issue]:
+    return [target[i] for i in sorted(_match(target, before, TARGET_TO_BEFORE))]
+
+
 def compare_detailed(
     target: Sequence[Issue], before: Sequence[Issue], after: Sequence[Issue]
 ) -> Comparison:
     target_to_before = _match(target, before, TARGET_TO_BEFORE)
-    before_to_after = _match(before, after, BEFORE_TO_AFTER)
+    # The targets choose first. When a loose tier cannot tell two issues apart, the one
+    # that is left must count as ours: a doubt is not a fix.
+    ours = set(target_to_before.values())
+    order = sorted(range(len(before)), key=lambda j: j not in ours)
+    matches = _match([before[j] for j in order], after, BEFORE_TO_AFTER)
+    before_to_after = {order[i]: k for i, k in matches.items()}
 
     resolved: list[Issue] = []
     remaining: list[Issue] = []

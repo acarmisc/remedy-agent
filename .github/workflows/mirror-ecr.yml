@@ -61,10 +61,16 @@ jobs:
       - name: Assume the mirror role with OIDC
         run: |
           set -euo pipefail
-          token="$(curl -fsSL -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" | jq -r .value)"
+          # Tokens go through stdin and a private file: other processes can read an argv.
+          token_file="$RUNNER_TEMP/oidc-token"
+          (umask 077; : > "$token_file")
+          printf 'header = "Authorization: bearer %s"\n' "$ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            | curl -fsSL --config - "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=sts.amazonaws.com" \
+            | jq -rj .value > "$token_file"
           creds="$(aws sts assume-role-with-web-identity --role-arn "$MIRROR_ROLE_ARN" \
-            --role-session-name "mirror-${GITHUB_RUN_ID}" --web-identity-token "$token" \
+            --role-session-name "mirror-${GITHUB_RUN_ID}" --web-identity-token "file://$token_file" \
             --duration-seconds 900 --query Credentials --output json)"
+          rm -f "$token_file"
           key="$(jq -r .AccessKeyId <<<"$creds")"
           secret="$(jq -r .SecretAccessKey <<<"$creds")"
           session="$(jq -r .SessionToken <<<"$creds")"

@@ -79,6 +79,19 @@ def test_exit_code_and_interleaved_output(dirs: tuple[Path, Path]) -> None:
     assert result.output.splitlines() == ["out", "err"]
 
 
+def test_exit_check_does_not_reap_the_child() -> None:
+    proc = subprocess.Popen(["/bin/sh", "-c", "read _; exit 3"], stdin=subprocess.PIPE)
+    assert not local._has_exited(proc.pid)
+    assert proc.stdin is not None
+    proc.stdin.close()
+    deadline = time.monotonic() + 10
+    while not local._has_exited(proc.pid) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert local._has_exited(proc.pid)
+    assert os.waitpid(proc.pid, 0) == (proc.pid, 3 << 8)
+    proc.returncode = 3
+
+
 def test_runs_at_root_with_stdin_closed(dirs: tuple[Path, Path]) -> None:
     result = _runner(dirs).run("pwd; cat; echo rc=$?", timeout=10)
     assert result.output.splitlines()[0] == str(dirs[0])

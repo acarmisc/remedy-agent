@@ -17,7 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
-from evals.cases import CASES, Case
+from evals.cases import CASES, FRONTEND_CASES, Case
 from remedy.config.models import BudgetConfig, FixConfig, ModelConfig, Price
 from remedy.core.models import Issue, IssueGroup, Severity, Usage
 from remedy.core.ports import FixRequest, RemedyError
@@ -110,7 +110,7 @@ def main() -> None:
     engines: tuple[Engine, ...] = ("harness", "sdk")
     print("engine   case                             passed  tokens    USD")
     totals: dict[Engine, list[float]] = {engine: [0, 0, 0, 0.0] for engine in engines}
-    for case in CASES:
+    for case in (*CASES, *FRONTEND_CASES):
         for _ in range(args.repeat):
             for engine in engines:
                 if spent >= args.cap:

@@ -109,6 +109,30 @@ def test_server_rejects_oversize_request(sidecar: Path) -> None:
     assert reply == {"result": None, "error": "request is too large"}
 
 
+def test_a_client_that_stalls_does_not_end_the_server(
+    sidecar: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(remote, "SERVER_IO_TIMEOUT_SECONDS", 0.2)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as stalled:
+        stalled.settimeout(10)
+        stalled.connect(str(sidecar))
+        assert stalled.recv(1) == b"", "the server hangs up"
+    assert SidecarRunner(sidecar).run("echo ok", timeout=10).output == "ok\n"
+
+
+def test_after_a_failure_the_sidecar_is_not_believed_again(sock_dir: Path) -> None:
+    runner = SidecarRunner(sock_dir / "none.sock")
+    with pytest.raises(RemedyError, match="unreachable"):
+        runner.run("true", timeout=1)
+    with pytest.raises(RemedyError, match="failed earlier"):
+        runner.run("true", timeout=1)
+
+
+def test_a_socket_path_that_is_too_long_is_refused() -> None:
+    with pytest.raises(RemedyError, match="too long"):
+        SidecarRunner("/tmp/" + "x" * 200)
+
+
 def test_client_refuses_symlink_socket_path(sock_dir: Path) -> None:
     target = sock_dir / "real.sock"
     target.touch()
@@ -237,12 +261,19 @@ def test_client_never_hangs_past_timeout_plus_grace(
     thread = threading.Thread(target=accept_and_hold, daemon=True)
     thread.start()
     started = time.monotonic()
-    result = SidecarRunner(path).run("true", timeout=0.5)
-    assert result.timed_out
+    runner = SidecarRunner(path)
+    with pytest.raises(RemedyError, match="in time"):
+        runner.run("true", timeout=0.5)
     assert time.monotonic() - started < 5
     for conn in held:
         conn.close()
     server.close()
+    # A command that stopped the server may answer in its place from now on.
+    path.unlink()
+    forged, _ = _fake_server(sock_dir, lambda _: _good())
+    runner._path = str(forged)
+    with pytest.raises(RemedyError, match="earlier"):
+        runner.run("true", timeout=0.5)
 
 
 def test_client_validates_command_and_timeout(sidecar: Path) -> None:

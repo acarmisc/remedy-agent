@@ -11,22 +11,16 @@ spec:
   suspend: true
   concurrencyPolicy: Forbid
   startingDeadlineSeconds: 300
-  successfulJobsHistoryLimit: 3
-  failedJobsHistoryLimit: 3
+  successfulJobsHistoryLimit: 7
+  failedJobsHistoryLimit: 7
   jobTemplate:
     spec:
       # Exit 1: the run failed. Exit 2: the mission is wrong. The next schedule tries again.
       backoffLimit: 0
-      # More than budget.minutes_per_run of the mission, which is 90 by default.
+      # More than budget.minutes_per_run of the mission, which is 90 by default: the image pull
+      # before it and the last pull request and cleanup after it count too.
       activeDeadlineSeconds: 7200
-      ttlSecondsAfterFinished: 86400
-      podFailurePolicy:
-        rules:
-          - action: FailJob
-            onExitCodes: {containerName: agent, operator: In, values: [1, 2]}
-          - action: Ignore
-            onPodConditions:
-              - {type: DisruptionTarget, status: "True"}
+      ttlSecondsAfterFinished: 604800
       template:
         metadata:
           labels:
@@ -36,8 +30,9 @@ spec:
           serviceAccountName: remedy
           automountServiceAccountToken: false
           shareProcessNamespace: false
-          # Time to delete the temporary Sonar project after a stop.
-          terminationGracePeriodSeconds: 120
+          # Time to delete the temporary Sonar project after a stop. A request in flight is
+          # not interrupted: up to 90 s of Sonar retries come before the deletion.
+          terminationGracePeriodSeconds: 300
           securityContext:
             runAsNonRoot: true
             fsGroup: 10000

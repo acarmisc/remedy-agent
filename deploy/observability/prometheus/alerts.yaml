@@ -2,11 +2,16 @@ groups:
   - name: remedy-agent
     rules:
       - alert: RemedyNoSuccessfulRun
-        expr: time() - remedy_last_success_seconds > 26 * 3600
+        # For missions that run Monday to Friday, like the example: silent from Saturday until
+        # Monday's run had time to finish (07:00 UTC). Daily missions: keep only the first line.
+        expr: |
+          time() - remedy_last_success_seconds > 29 * 3600
+            and on() (day_of_week() > 0 and day_of_week() < 6)
+            unless on() (day_of_week() == 1 and hour() < 7)
         for: 10m
         labels: {severity: warning}
         annotations:
-          summary: "No successful remedy run for {{ $labels.mission }} in over 26 hours"
+          summary: "No successful remedy run for {{ $labels.mission }} in over 29 hours"
       - alert: RemedyCostSpike
         expr: sum by (mission) (increase(remedy_llm_cost_USD_total[1h])) > 10
         for: 5m
@@ -14,16 +19,17 @@ groups:
         annotations:
           summary: "remedy spent more than 10 USD in the last hour ({{ $labels.mission }})"
       - alert: RemedyHighFailureRatio
+        # A week, because a nightly mission runs once a day and needs three runs to judge.
         expr: |
-          sum by (mission) (increase(remedy_runs_total{status="failed"}[1d]))
+          sum by (mission) (increase(remedy_runs_total{status="failed"}[7d]))
             /
-          clamp_min(sum by (mission) (increase(remedy_runs_total[1d])), 1)
+          clamp_min(sum by (mission) (increase(remedy_runs_total[7d])), 1)
             > 0.5
-          and sum by (mission) (increase(remedy_runs_total[1d])) >= 3
+          and sum by (mission) (increase(remedy_runs_total[7d])) >= 3
         for: 15m
         labels: {severity: warning}
         annotations:
-          summary: "More than half of remedy runs failed over the last day ({{ $labels.mission }})"
+          summary: "More than half of remedy runs failed over the last week ({{ $labels.mission }})"
       - alert: RemedyTooManyPolicyStops
         expr: sum by (mission) (increase(remedy_stops_total{reason="policy"}[1h])) > 5
         for: 5m

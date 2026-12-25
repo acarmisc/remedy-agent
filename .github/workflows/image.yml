@@ -86,6 +86,8 @@ jobs:
             uname -m; java -version; sonar-scanner --version
             python --version; uv --version; ruff --version
             node --version; npm --version; pnpm --version; yarn --version; biome --version
+            mkdir /tmp/berry; echo "{\"packageManager\": \"yarn@4.9.1\"}" > /tmp/berry/package.json
+            (cd /tmp/berry && test "$(HOME=/tmp corepack yarn --version)" = 4.9.1)
             printf "import fs from \"fs\";\nconsole.log(fs.sep);\n" > /tmp/a.ts
             biome lint --config-path=/opt/remedy/biome --write --unsafe \
               --only=style/useNodejsImportProtocol /tmp/a.ts

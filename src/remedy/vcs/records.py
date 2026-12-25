@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import json
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -21,9 +22,12 @@ from remedy.vcs.errors import VcsError
 from remedy.vcs.git import CommitPlan, GitWorkspace
 from remedy.vcs.http import as_dict, as_list
 
+log = logging.getLogger(__name__)
+
 PR_BODY_LIMIT: Final = 65_536
 STATUS_TITLE: Final = "Remedy status"
 STATUS_BODY_LIMIT: Final = 60_000
+_LATEST: Final = 100
 MAX_HISTORY: Final = 1000
 MAX_READ_BYTES: Final = 1024 * 1024
 MAX_FINGERPRINTS: Final = 200
@@ -129,10 +133,16 @@ def approved_plan(workspace: Workspace, approved_diff: str) -> CommitPlan:
 
 
 def status_body(attempts: Sequence[Attempt]) -> str:
+    # The most failed ones stay: they are never tried again only while they are here.
+    # The latest ones too, or they could never reach that count.
     kept = sorted(attempts, key=lambda a: a.last_at, reverse=True)
+    old = sorted(kept[_LATEST:], key=lambda a: (a.count, a.last_at), reverse=True)
+    kept = kept[:_LATEST] + old
     while True:
         body = _render_status(kept)
         if len(body) <= STATUS_BODY_LIMIT or not kept:
+            if len(kept) < len(attempts):
+                log.warning("the status issue is full: old failures are forgotten")
             return body
         kept = kept[:-1]
 
@@ -170,10 +180,15 @@ def _cell(text: str) -> str:
     return html.escape(text, quote=True).replace("|", "\\|").replace("@", "&#64;")
 
 
-def parse_status(body: str) -> tuple[Attempt, ...]:
+def parse_status(body: str, *, closed: bool = False) -> tuple[Attempt, ...]:
     match = _STATUS_MARKER.search(body)
-    if match is None:
+    if match is None and closed:
         return ()
+    if match is None:
+        raise VcsError(
+            f"the issue {STATUS_TITLE!r} lost its record: restore its description or "
+            "close it"
+        )
     try:
         data = as_dict(json.loads(match.group(1)))
         records = as_list(data["attempts"])

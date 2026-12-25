@@ -193,6 +193,27 @@ def test_propose_twice_on_one_branch_is_the_lock(
     assert len(fake.pulls) == 1
 
 
+def test_a_pull_request_whose_answers_were_lost_is_kept(
+    tmp_path: Path, workspace_and_url: tuple[str, str]
+) -> None:
+    url, sha = workspace_and_url
+    fake = FakeGitHub(lose_answers=True)
+    host = _host(fake, tmp_path)
+    with open_clone(tmp_path, url, sha) as ws:
+        (ws.root / "a.txt").write_bytes(b"x\n")
+        opened = host.propose(
+            ws,
+            group=_group(),
+            branch=BRANCH,
+            title="t",
+            body="b",
+            commit_message="m",
+            approved_diff=ws.diff(),
+        )
+    assert opened.number == fake.pulls[0]["number"]
+    assert f"refs/heads/{BRANCH}" in fake.refs
+
+
 def test_failed_pull_request_deletes_the_branch_we_created(
     tmp_path: Path, workspace_and_url: tuple[str, str]
 ) -> None:

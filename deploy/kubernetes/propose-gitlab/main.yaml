@@ -29,5 +29,9 @@ model:
   base_url: https://litellm.example.com/v1  # CHANGE
   default: my-model                       # CHANGE
 
+budget:
+  tokens_per_group: 300000                # the ceiling for one issue
+  # usd_per_run: 2                        # needs model.prices
+
 delivery:
   max_open_prs: 1

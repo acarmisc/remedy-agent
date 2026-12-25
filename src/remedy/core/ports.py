@@ -30,13 +30,28 @@ from remedy.core.models import (
 class RemedyError(Exception):
     """Base for expected failures. Messages must never contain credentials."""
 
+    @property
+    def refused(self) -> bool:
+        """The other side understood the request and will refuse it again."""
+        return False
+
 
 class BranchExistsError(RemedyError):
     """Another run already claimed this branch."""
 
 
 class VerifierUnavailableError(RemedyError):
-    """Scans stopped working. No other group can be verified, so the run ends."""
+    """A scan could not run: the scanner or the server failed, which says
+    nothing about the change. Twice in a row ends the run."""
+
+
+class UnmeteredError(RemedyError):
+    """The model works but reports no usage: no budget would ever end. Ends the run."""
+
+
+class SandboxLostError(RemedyError):
+    """The sandbox does not answer as it should. No later result can be trusted, so the
+    run ends."""
 
 
 class IssueSource(Protocol):
@@ -140,6 +155,11 @@ class SonarVerifier(Protocol):
         costs no tokens. Raises RemedyError when verification is impossible."""
         ...
 
+    def provable(self, issues: Sequence[Issue]) -> Sequence[Issue]:
+        """Those that the scan of base_sha found too. No fix of another one can ever be
+        verified: it is fixed already, or this scan does not see it."""
+        ...
+
     def verify(
         self, group: IssueGroup, workspace: Workspace, *, timeout: float
     ) -> Verification:
@@ -160,6 +180,8 @@ class CodeHost(Protocol):
         """PRs this agent opened, any state. Only same-repository branches with the
         agent's prefix count: a PR body alone proves nothing."""
         ...
+
+    def branch_exists(self, branch: str) -> bool: ...
 
     def propose(
         self,

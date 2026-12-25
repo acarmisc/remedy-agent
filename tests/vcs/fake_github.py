@@ -29,6 +29,7 @@ class FakeGitHub:
     requests: list[tuple[str, str, Any]] = field(default_factory=list)
     fail_pull_once: Callable[[dict[str, Any]], httpx.Response | None] | None = None
     fail_labels: bool = False
+    lose_answers: bool = False
     rate_limit_once: bool = False
     extra_link: str | None = None
     user_login: str = "remedy-bot"
@@ -114,7 +115,14 @@ class FakeGitHub:
             if ref in self.refs:
                 return self._error(422, "Reference already exists")
             self.refs[ref] = body["sha"]
+            if self.lose_answers:
+                raise httpx.ReadTimeout("lost")
             return self._json(201, {"ref": ref})
+        if method == "GET" and path.startswith(f"{base}/git/ref/"):
+            ref_sha = self.refs.get("refs/" + path[len(f"{base}/git/ref/") :])
+            if ref_sha is None:
+                return self._error(404, "Not Found")
+            return self._json(200, {"object": {"sha": ref_sha}})
         if method == "DELETE" and path.startswith(f"{base}/git/refs/"):
             self.refs.pop("refs/heads/" + path[len(f"{base}/git/refs/heads/") :], None)
             return httpx.Response(204)
@@ -136,6 +144,8 @@ class FakeGitHub:
                 "head": {"ref": body["head"], "repo": {"full_name": SLUG}},
             }
             self.pulls.append(pull)
+            if self.lose_answers:
+                raise httpx.ReadTimeout("lost")
             return self._json(201, pull)
         if method == "POST" and path.endswith("/labels"):
             if self.fail_labels:

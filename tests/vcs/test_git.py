@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from remedy.vcs.errors import VcsError
-from remedy.vcs.git import GitWorkspace, clone
+from remedy.vcs.git import GitWorkspace, _Git, clone
 from tests.vcs.helpers import make_remote, open_clone
 
 
@@ -282,3 +282,17 @@ def test_large_tracked_file_breaks_only_when_changed(tmp_path: Path) -> None:
         (ws.root / "big.bin").write_bytes(big + b"y")
         with pytest.raises(VcsError, match="too large"):
             ws.plan()
+
+
+def test_a_secret_cut_by_the_length_limit_is_still_scrubbed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    secret = "glpat-" + "s" * 40
+    fake = tmp_path / "git"
+    fake.write_text(f"#!/bin/sh\necho '{'x' * 380}{secret}' >&2\nexit 1\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    git = _Git(tmp_path, tmp_path / "none.git", tmp_path)
+    with pytest.raises(VcsError) as info:
+        git.run("fetch", secrets=[secret])
+    assert "glpat" not in str(info.value)

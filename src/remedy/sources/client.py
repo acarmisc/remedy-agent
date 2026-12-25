@@ -7,6 +7,7 @@ a log line or a URL.
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable, Mapping
 from types import TracebackType
@@ -16,8 +17,10 @@ import httpx
 
 from remedy.core.ports import RemedyError
 
+log = logging.getLogger(__name__)
+
 MAX_RESPONSE_BYTES = 32 * 1024 * 1024
-RETRY_STATUSES = frozenset({429, 502, 503, 504})
+RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 GET_ATTEMPTS = 3
 BACKOFF_SECONDS = (0.5, 1.0, 2.0)
 
@@ -87,6 +90,22 @@ class SonarClient:
     def post(self, endpoint: str, data: Mapping[str, str]) -> Any:
         """POST is never retried: a repeated create or delete is not safe."""
         return self._send("POST", endpoint, params=None, data=dict(data))
+
+    def warn_if_admin(self, name: str) -> None:
+        """Warns when the token called `name` can administer the server. Only advice:
+        a server that does not answer is no reason to stop."""
+        try:
+            user = self.get("/api/users/current")
+        except RemedyError:
+            return
+        permissions = user.get("permissions") if isinstance(user, dict) else None
+        granted = permissions.get("global") if isinstance(permissions, dict) else None
+        if isinstance(granted, list) and "admin" in granted:
+            log.warning(
+                "%s can administer the SonarQube server: use a token of a user with "
+                "only the permissions listed in the README",
+                name,
+            )
 
     def _send(
         self,

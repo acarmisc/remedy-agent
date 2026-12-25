@@ -78,6 +78,20 @@ def render_task(
         f"Fix group {group.id}, attempt {attempt}. "
         f"{len(group.issues)} issue(s) in {len(group.paths)} file(s).",
     ]
+    names = ", ".join(sorted(checks)) or "none"
+    parts.append(f"## Checks\nNames for run_check: {names}")
+    # Before the long sections: the final cut removes the end, and the model can read
+    # source again but not the verifier's reason.
+    if previous_diff:
+        diff = cut(previous_diff, MAX_DIFF_CHARS, "the previous diff")
+        parts.append(
+            "## Previous attempt diff\n" + wrap_untrusted(diff, "previous diff")
+        )
+    if feedback:
+        text = cut(feedback, MAX_FEEDBACK_CHARS, "the verifier feedback")
+        parts.append(
+            "## Verifier feedback\n" + wrap_untrusted(text, "verifier feedback")
+        )
     rule_blocks = [_rule_block(rule) for rule in rules]
     parts.append(
         "## Rules\n" + "\n\n".join(rule_blocks) if rule_blocks else "## Rules\n(none)"
@@ -96,19 +110,6 @@ def render_task(
             f"[{len(group.issues) - MAX_ISSUES} further issues are not listed; "
             "fix the listed ones.]"
         )
-    names = ", ".join(sorted(checks)) or "none"
-    parts.append(f"## Checks\nNames for run_check: {names}")
-    if attempt > 1:
-        if previous_diff:
-            diff = cut(previous_diff, MAX_DIFF_CHARS, "the previous diff")
-            parts.append(
-                "## Previous attempt diff\n" + wrap_untrusted(diff, "previous diff")
-            )
-        if feedback:
-            text = cut(feedback, MAX_FEEDBACK_CHARS, "the verifier feedback")
-            parts.append(
-                "## Verifier feedback\n" + wrap_untrusted(text, "verifier feedback")
-            )
     return cut("\n\n".join(parts), MAX_PROMPT_CHARS, "the task")
 
 
@@ -151,10 +152,14 @@ def _window(issue: Issue, lines: list[str], budget: int) -> str:
     if issue.line is None:
         return "(file-level issue: no line)"
     last_line = issue.end_line if issue.end_line is not None else issue.line
-    start = max(1, issue.line - SNIPPET_CONTEXT)
-    end = min(len(lines), max(last_line, issue.line) + SNIPPET_CONTEXT)
-    if start > end:
+    if issue.line > len(lines):
         return "(line is outside the file)"
-    rendered = "\n".join(f"{n:6d}| {lines[n - 1]}" for n in range(start, end + 1))
+    # Less context rather than a cut, which would take away the line of the issue.
+    for context in (SNIPPET_CONTEXT, 10, 3, 0):
+        start = max(1, issue.line - context)
+        end = min(len(lines), max(last_line, issue.line) + context)
+        rendered = "\n".join(f"{n:6d}| {lines[n - 1]}" for n in range(start, end + 1))
+        if len(rendered) <= budget:
+            break
     text = cut(rendered, budget, f"the snippet of {issue.path}")
     return wrap_untrusted(text, f"file {issue.path}:{start}-{end}")

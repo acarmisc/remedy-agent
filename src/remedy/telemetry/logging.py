@@ -24,13 +24,12 @@ REDACTED = "[REDACTED]"
 _MIN_SECRET_LENGTH = 4
 
 _PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"ghp_[A-Za-z0-9]{20,}"),
+    re.compile(r"gh[opsru]_[A-Za-z0-9]{20,}"),
     re.compile(r"github_pat_[A-Za-z0-9_]{20,}"),
-    re.compile(r"ghs_[A-Za-z0-9]{20,}"),
     re.compile(r"\bgl[a-z]{2,6}-[A-Za-z0-9_.-]{20,}"),
     re.compile(r"sq[apu]_[A-Za-z0-9]{20,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9._~+/=-]+", re.IGNORECASE),
-    re.compile(r"AKIA[0-9A-Z]{16}"),
+    re.compile(r"A[KS]IA[0-9A-Z]{16}"),
 )
 
 # Only these extra keys are emitted; anything else passed via `extra` is dropped.
@@ -120,7 +119,8 @@ class JsonFormatter(logging.Formatter):
             payload["exc_type"] = getattr(exc_type, "__qualname__", "Exception")
             payload["exc"] = _exception_text(record.exc_info)
             if self._capture_content and record.exc_info[1] is not None:
-                payload["exc_message"] = str(record.exc_info[1])
+                # Before JSON escapes the line breaks of a private key.
+                payload["exc_message"] = redact(str(record.exc_info[1]))
         out = redact(json.dumps(payload, ensure_ascii=False, default=str))
         return out
 

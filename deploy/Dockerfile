@@ -125,18 +125,22 @@ RUN apt-get update \
 COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+# Corepack runs the yarn version that a repository pins in packageManager. Only its own
+# command is linked: its yarn and pnpm shims would replace the pinned ones below.
+COPY --from=node /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/corepack
 # ruff and Biome are the trusted mechanical fixers. They get their settings from the
 # image or the command line, never from the repository.
 COPY deploy/biome.json /opt/remedy/biome/biome.json
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
     && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+    && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
     && npm install --global --no-audit --no-fund --ignore-scripts \
          "@biomejs/biome@${BIOME_VERSION}" "pnpm@${PNPM_VERSION}" "yarn@${YARN_VERSION}" \
     && rm -rf /root/.npm /tmp/* \
     && UV_TOOL_DIR=/opt/uv-tools UV_TOOL_BIN_DIR=/usr/local/bin UV_PYTHON_DOWNLOADS=never \
        uv tool install "ruff==${RUFF_VERSION}" \
     && chmod -R a+rX /opt/uv-tools /opt/remedy \
-    && node --version && npm --version && pnpm --version && yarn --version \
+    && node --version && npm --version && pnpm --version && yarn --version && corepack --version \
     && ruff --version && biome --version
 WORKDIR /app
 USER 10001:10001

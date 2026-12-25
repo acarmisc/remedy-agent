@@ -134,6 +134,9 @@ class Host:
     def pull_requests(self) -> Sequence[PullRequest]:
         return list(self.existing)
 
+    def branch_exists(self, branch: str) -> bool:
+        return branch in self.branches
+
     def propose(
         self,
         workspace: Workspace,
@@ -210,6 +213,10 @@ class Sonar:
     prepare_error: str = ""
     closed: int = 0
     scans: int = 0
+    unknown: set[str] = field(default_factory=set)
+
+    def provable(self, issues: Sequence[Issue]) -> Sequence[Issue]:
+        return [i for i in issues if i.key not in self.unknown]
 
     def prepare(self, *, timeout: float) -> None:
         if self.prepare_error:

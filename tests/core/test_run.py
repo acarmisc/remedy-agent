@@ -1,20 +1,34 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import patch
 
-from remedy.config.models import Mission
+import pytest
+
+from remedy.config.models import BudgetConfig, Mission
+from remedy.core.budget import RunBudget
 from remedy.core.models import (
+    Attempt,
     CheckResult,
     CheckStatus,
+    FixResult,
     Issue,
     IssueGroup,
     RunResult,
     StopReason,
+    Usage,
 )
-from remedy.core.ports import RemedyError, VerifierUnavailableError, Workspace
+from remedy.core.ports import (
+    FixRequest,
+    RemedyError,
+    SandboxLostError,
+    VerifierUnavailableError,
+    Workspace,
+)
 from remedy.core.run import Run, Tools
+from remedy.core.select import fingerprint
 from tests.core import fakes as f
 
 
@@ -95,11 +109,12 @@ def test_overlapping_concurrent_run_does_not_duplicate() -> None:
     assert len(world.host.existing) == 1
 
 
-def test_existing_branch_is_not_an_error() -> None:
+def test_a_branch_that_appears_during_the_run_is_not_an_error() -> None:
     world = World()
     world.run()
     world.host.existing.clear()
-    result = world.run()
+    with patch.object(world.host, "branch_exists", return_value=False):
+        result = world.run()
     assert result.ok
     assert result.outcomes[0].reason is StopReason.ALREADY_CLAIMED
     assert "delete it" in result.outcomes[0].detail
@@ -314,12 +329,257 @@ def test_repository_can_opt_out() -> None:
     assert result.groups == ()
 
 
-def test_broken_scans_end_the_run() -> None:
-    issues = [f.issue(1), f.issue(2, rule="python:S1128")]
-    world = World(issues=issues)
+def _down() -> Exception:
+    return VerifierUnavailableError("server down")
+
+
+def _groups(count: int) -> list[Issue]:
+    return [f.issue(n, rule=f"python:S{n}") for n in range(1, count + 1)]
+
+
+def test_two_broken_scans_in_a_row_end_the_run() -> None:
+    world = World(issues=_groups(3))
     assert world.sonar is not None
-    world.sonar.script = [VerifierUnavailableError("server down")]
+    world.sonar.script = [_down(), _down()]
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["failed", "failed", "skipped"]
+    assert not result.ok
+    # Or these two would be paid for again every night, before any other.
+    assert len(world.host.attempts) == 2
+
+
+def test_a_change_that_breaks_the_scan_does_not_stop_the_others() -> None:
+    world = World(issues=_groups(2))
+    assert world.sonar is not None
+    world.sonar.script = [_down()]
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["failed", "proposed"]
+    assert len(world.host.attempts) == 1
+
+
+def test_a_broken_scan_of_the_last_group_is_a_failed_run() -> None:
+    world = World()
+    assert world.sonar is not None
+    world.sonar.script = [_down()]
+    assert "server down" in world.run().error
+
+
+def test_a_scan_cut_by_the_budget_is_not_an_error() -> None:
+    world = World()
+    assert world.sonar is not None
+    sonar = world.sonar
+
+    def late(*_: Any, **__: Any) -> Any:
+        left.append(0.0)
+        raise _down()
+
+    left = [3600.0]
+    with (
+        patch.object(RunBudget, "seconds_left", lambda _: left[-1]),
+        patch.object(sonar, "verify", late),
+    ):
+        result = world.run()
+    assert result.outcomes[0].reason is StopReason.TIME_BUDGET
+    assert result.error == ""
+
+
+def test_a_lost_sandbox_ends_the_run_and_is_remembered() -> None:
+    world = World(issues=_groups(2))
+
+    def lost(name: str) -> None:
+        if world.commands.calls.count("build") > 1:
+            raise SandboxLostError("gone")
+
+    world.commands.after = lost
     result = world.run()
     assert [o.status for o in result.outcomes] == ["failed", "skipped"]
     assert not result.ok
+    assert len(world.host.attempts) == 1
+
+
+def test_an_orphan_branch_costs_nothing() -> None:
+    world = World()
+    world.run()
+    world.host.existing.clear()
+    paid = len(world.fixer.requests)
+    assert "delete them: remedy/" in world.run().error
+    assert len(world.fixer.requests) == paid
+
+
+def test_an_orphan_branch_does_not_take_the_place_of_another_issue() -> None:
+    world = World(issues=_groups(1), select={"max_issues_per_run": 1})
+    world.run()
+    world.host.existing.clear()
+    world.issues[:] = _groups(3)
+    result = world.run()
+    assert [o.group.issues[0].key for o in result.outcomes] == ["k2"]
+    assert "delete it" in result.skipped[0].reason
+
+
+def test_unprovable_issues_do_not_take_the_place_of_others() -> None:
+    world = World(issues=_groups(3), select={"max_issues_per_run": 1})
+    assert world.sonar is not None
+    world.sonar.unknown = {"k1"}
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["proposed"]
+    assert result.outcomes[0].group.issues[0].key == "k2"
+
+
+def test_failures_of_another_mission_are_kept() -> None:
+    world = World()
+    other = Attempt(
+        fingerprint="other", reason=StopReason.TEST, count=1, last_at=datetime.now(UTC)
+    )
+
+    def meanwhile(name: str) -> None:
+        world.host.attempts = [other]
+
+    world.commands.after = meanwhile
+    world.commands.fail = {"test": 2}
+    world.run()
+    assert {a.fingerprint for a in world.host.attempts} > {"other"}
+
+
+def test_a_model_without_usage_data_ends_the_run() -> None:
+    def free(request: FixRequest) -> FixResult:
+        return FixResult(fixer="x", summary="", usage=Usage(turns=3))
+
+    world = World(issues=_groups(2), fixer=f.ScriptedFixer(free))
+    result = world.run()
+    assert "does not report token usage" in result.error
     assert len(world.fixer.requests) == 1
+
+
+@pytest.mark.parametrize("turns", [0, 1])
+def test_a_failed_model_call_does_not_end_the_run(turns: int) -> None:
+    def down(request: FixRequest) -> FixResult:
+        usage = Usage(turns=turns)
+        return FixResult(fixer="x", summary="503", usage=usage, stop=StopReason.ERROR)
+
+    world = World(issues=_groups(2), fixer=f.ScriptedFixer(down))
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["failed", "failed"]
+    assert result.error == ""
+
+
+def test_a_call_that_the_deadline_cuts_is_not_unmetered() -> None:
+    def cut(request: FixRequest) -> FixResult:
+        usage, stop = Usage(turns=1), StopReason.TIME_BUDGET
+        return FixResult(fixer="x", summary="", usage=usage, stop=stop)
+
+    result = World(fixer=f.ScriptedFixer(cut)).run()
+    assert result.stop is StopReason.TIME_BUDGET
+    assert result.error == ""
+
+
+def test_a_slow_base_is_not_the_fault_of_the_first_group() -> None:
+    times = [0.0]
+    budget = RunBudget(BudgetConfig(minutes_per_run=90), None, clock=lambda: times[-1])
+    times.append(80 * 60)
+    budget.start_group()
+    assert not budget.group_had_its_share()
+
+
+def test_a_group_with_the_rest_of_the_budget_is_not_blamed() -> None:
+    def all_of_it(request: FixRequest) -> FixResult:
+        usage = Usage(input_tokens=request.max_tokens, turns=2)
+        stop = StopReason.TOKEN_BUDGET
+        return FixResult(fixer="x", summary="", usage=usage, stop=stop)
+
+    budget = {"tokens_per_group": 5_000, "tokens_per_run": 7_500}
+    world = World(issues=_groups(3), fixer=f.ScriptedFixer(all_of_it), budget=budget)
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["failed", "failed", "skipped"]
+    assert not result.ok
+    assert len(world.host.attempts) == 1
+
+
+def test_a_budget_that_fixes_nothing_is_a_failed_run() -> None:
+    stops = World().run().model_copy(update={"stop": StopReason.TIME_BUDGET})
+    assert stops.ok
+    assert not stops.model_copy(update={"outcomes": ()}).ok
+
+
+def test_issues_the_base_scan_does_not_find_are_not_paid_for() -> None:
+    world = World(issues=[f.issue(1), f.issue(2)])
+    assert world.sonar is not None
+    world.sonar.unknown = {"k1"}
+    result = world.run()
+    assert [i.key for o in result.outcomes for i in o.group.issues] == ["k2"]
+    assert "base branch" in result.skipped[0].reason
+    world.sonar.unknown = {"k1", "k2"}
+    world.host.existing.clear()
+    world.host.branches.clear()
+    assert "none of the selected issues" in world.run().error
+
+
+def test_only_the_issue_that_stayed_open_counts_as_failed() -> None:
+    world = World(issues=[f.issue(1), f.issue(2)], fix={"max_attempts": 1})
+    assert world.sonar is not None
+    world.sonar.script = [f.bad().model_copy(update={"remaining": ("k1",)})]
+    world.run()
+    assert [a.fingerprint for a in world.host.attempts] == [fingerprint(f.issue(1))]
+
+
+def test_identical_lines_are_tried_once_in_a_run() -> None:
+    same = [f.issue(n, message="same", path="a.py", line_hash="h") for n in range(1, 4)]
+    world = World(issues=same, group={"max_issues_per_pr": 1})
+    result = world.run()
+    assert [o.status for o in result.outcomes] == ["proposed", "skipped", "skipped"]
+    assert len(world.fixer.requests) == 1
+
+
+def test_a_refused_proposal_is_remembered() -> None:
+    class Refused(RemedyError):
+        refused = True
+
+    world = World()
+    with patch.object(world.host, "propose", side_effect=Refused("push rule")):
+        assert not world.run().ok
+    assert len(world.host.attempts) == 1
+
+
+def _out_of_tokens(request: Any) -> FixResult:
+    usage = Usage(input_tokens=request.max_tokens)
+    stop = StopReason.TOKEN_BUDGET
+    return FixResult(fixer="llm", summary="", usage=usage, stop=stop)
+
+
+def test_a_group_that_burns_its_tokens_does_not_come_back_every_night() -> None:
+    world = World(fixer=f.ScriptedFixer(_out_of_tokens))
+    assert world.run().outcomes[0].reason is StopReason.TOKEN_BUDGET
+    assert world.run().skipped[0].reason == "failed recently"
+
+
+@pytest.mark.parametrize(
+    "reason", [StopReason.TOKEN_BUDGET, StopReason.COST_BUDGET, StopReason.TIME_BUDGET]
+)
+def test_an_issue_that_uses_up_a_whole_run_does_not_get_every_night(
+    reason: StopReason,
+) -> None:
+    def costly(request: FixRequest) -> FixResult:
+        usage = Usage(input_tokens=2_000, turns=1)
+        return FixResult(fixer="x", summary="", usage=usage, stop=reason)
+
+    world = World(
+        issues=_groups(2),
+        fixer=f.ScriptedFixer(costly),
+        select={"max_issues_per_run": 1},
+    )
+    keys = [world.run().outcomes[0].group.issues[0].key for _ in range(2)]
+    assert keys == ["k1", "k2"]
+
+
+def test_a_failing_rule_lookup_does_not_report_the_previous_groups_usage() -> None:
+    world = World(issues=[f.issue(1), f.issue(2, rule="python:S2")])
+    lookup = world.run_object.source.rule
+
+    def rule(key: str) -> Any:
+        if key == "python:S2":
+            raise RemedyError("gone")
+        return lookup(key)
+
+    with patch.object(world.run_object.source, "rule", rule):
+        outcomes = world.run().outcomes
+    failed = [o for o in outcomes if o.status == "failed"]
+    assert [o.usage.total_tokens for o in failed] == [0]

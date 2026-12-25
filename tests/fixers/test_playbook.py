@@ -41,6 +41,16 @@ def test_every_section_is_well_formed_and_every_rule_has_one_home(
     assert len(text) < MAX_PROMPT_CHARS
 
 
+def test_the_rules_of_the_first_target_have_notes() -> None:
+    script = (
+        "S3735 S7764 S4325 S6759 S6551 S7781 S7744 S6594 S3776 S6478 S6582 S6819 "
+        "S7735 S4624 S3358 S2004 S6772 S7776 S1135"
+    )
+    for language, keys in (("typescript", script), ("python", "S3776 S3358 S6903")):
+        for key in keys.split():
+            assert SECTION.search(expert_notes([f"{language}:{key}"])), key
+
+
 def test_a_mission_can_add_its_own_notes(tmp_path: Path) -> None:
     (tmp_path / "python.md").write_text("## S1481\nHouse style.\n\n## S1\nNo.\n")
     check_dirs([str(tmp_path)])

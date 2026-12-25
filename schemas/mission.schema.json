@@ -211,7 +211,7 @@
         },
         "max_issues_per_pr": {
           "default": 5,
-          "maximum": 50,
+          "maximum": 25,
           "minimum": 1,
           "title": "Max Issues Per Pr",
           "type": "integer"
@@ -370,16 +370,32 @@
       "description": "USD per million tokens.",
       "properties": {
         "cache_read": {
-          "default": 0,
-          "minimum": 0,
-          "title": "Cache Read",
-          "type": "number"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default: the input price",
+          "title": "Cache Read"
         },
         "cache_write": {
-          "default": 0,
-          "minimum": 0,
-          "title": "Cache Write",
-          "type": "number"
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Default: the input price",
+          "title": "Cache Write"
         },
         "input": {
           "minimum": 0,

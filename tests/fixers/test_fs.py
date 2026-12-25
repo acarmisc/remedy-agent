@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -292,3 +293,16 @@ def test_failed_write_leaves_no_temporary_file(workspace: Path) -> None:
 def test_glob_is_bounded() -> None:
     with pytest.raises(FsError):
         check_glob("*" * 500)
+
+
+def test_the_hint_for_a_long_line_is_quick(workspace: Path) -> None:
+    (workspace / "long.js").write_text("ab" * 1500 + "\n" + ("x" * 90 + "\n") * 3000)
+    started = time.monotonic()
+    with pytest.raises(FsError, match="closest line 1"):
+        _run(
+            _tools(workspace)["edit_file"],
+            path="long.js",
+            old="ab" * 1400 + "c",
+            new="x",
+        )
+    assert time.monotonic() - started < 5

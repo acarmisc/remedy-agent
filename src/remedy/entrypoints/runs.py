@@ -25,7 +25,7 @@ from remedy.core.ports import RemedyError
 
 RUN_ID: Final = re.compile(r"^[0-9]{8}-[0-9]{6}-[0-9a-f]{8}$")
 _KEEP: Final = 50
-_STOP_SECONDS: Final = 100
+_STOP_SECONDS: Final = 280
 
 Launch = Callable[[Sequence[str], Path], "subprocess.Popen[bytes]"]
 Status = Literal["running", "finished", "crashed"]

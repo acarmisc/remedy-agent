@@ -28,9 +28,10 @@ from remedy.config.models import Mode
 from remedy.config.secrets import Secret
 from remedy.core.models import RunResult
 from remedy.core.ports import RemedyError
+from remedy.core.pr_text import cost
 from remedy.entrypoints import wiring
 from remedy.entrypoints.runs import RUN_ID, RunManager, new_run_id, write_result
-from remedy.telemetry.logging import configure_logging
+from remedy.telemetry.logging import configure_logging, redact
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 config_app = typer.Typer(no_args_is_help=True, help="Inspect mission files.")
@@ -74,9 +75,9 @@ def run(
         signal.signal(name, lambda *_: cancel.set())
     with wiring.build_run(loaded, run_id, cancel) as prepared:
         result = prepared.execute()
+    _print_summary(result)
     if output is not None:
         write_result(output, result.model_dump_json(indent=2))
-    _print_summary(result)
     raise typer.Exit(0 if result.ok else 1)
 
 
@@ -202,15 +203,23 @@ def _print_summary(result: RunResult) -> None:
             if outcome.pull_request is not None:
                 state += f" {outcome.pull_request.url}"
         typer.echo(_clean(f"  {group.id} {what} in {where}: {state}"))
+        if outcome is not None and outcome.status != "proposed" and outcome.detail:
+            typer.echo(_clean(f"    in {', '.join(group.paths)[:300]}"))
+            # The last lines of a command say the most.
+            lines = redact(outcome.detail).splitlines()
+            for text in lines[:1] + lines[1:][-7:]:
+                typer.echo(f"    {_clean(text)[:300]}")
     reasons = Counter((s.reason, s.rule) for s in result.skipped)
     for (reason, rule), count in reasons.most_common(15):
         typer.echo(_clean(f"  skipped {count} x {rule}: {reason}"))
     if result.usage.total_tokens:
-        typer.echo(f"{result.usage.total_tokens} tokens, ${result.usage.cost_usd:.2f}")
+        typer.echo(f"{result.usage.total_tokens} tokens, {cost(result.usage)}")
     if result.stop is not None:
         typer.echo(f"stopped: {result.stop.value}")
     if result.error:
-        typer.echo(f"error: {_clean(result.error.partition(chr(10))[0])}")
+        # In a cluster the result file goes with the pod: this is all that stays.
+        for line in redact(result.error).splitlines():
+            typer.echo(f"error: {_clean(line)}")
 
 
 def main() -> None:

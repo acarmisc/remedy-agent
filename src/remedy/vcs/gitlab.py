@@ -21,8 +21,8 @@ import httpx
 
 from remedy.config.models import DeliveryConfig, RepoConfig
 from remedy.core.models import Attempt, IssueGroup, PullRequest, PullRequestState
-from remedy.core.ports import BranchExistsError, Workspace
-from remedy.vcs.errors import NotFoundError, VcsError
+from remedy.core.ports import BranchExistsError, RemedyError, Workspace
+from remedy.vcs.errors import NotFoundError, StoredDifferentlyError, VcsError
 from remedy.vcs.git import CommitPlan, blob_sha, clone
 from remedy.vcs.http import Api, as_dict
 from remedy.vcs.records import (
@@ -156,6 +156,13 @@ class GitLabHost:
             )
         return tuple(found)
 
+    def branch_exists(self, branch: str) -> bool:
+        try:
+            self._call("GET", f"/repository/branches/{_part(branch)}")
+        except NotFoundError:
+            return False
+        return True
+
     def propose(
         self,
         workspace: Workspace,
@@ -176,21 +183,17 @@ class GitLabHost:
         try:
             self._check_commit(commit, plan, workspace.base_sha)
             draft = "Draft: " if self._delivery.draft else ""
-            merge_request = as_dict(
-                self._call(
-                    "POST",
-                    "/merge_requests",
-                    {
-                        "source_branch": branch,
-                        "target_branch": self._repo.base,
-                        "title": f"{draft}{title}"[:TITLE_LIMIT],
-                        "description": fit_body(_no_quick_actions(body), marker),
-                        "labels": ",".join(self._delivery.labels),
-                        "remove_source_branch": True,
-                    },
-                )
+            merge_request = self._open_merge_request(
+                {
+                    "source_branch": branch,
+                    "target_branch": self._repo.base,
+                    "title": f"{draft}{title}"[:TITLE_LIMIT],
+                    "description": fit_body(_no_quick_actions(body), marker),
+                    "labels": ",".join(self._delivery.labels),
+                    "remove_source_branch": True,
+                }
             )
-        except VcsError:
+        except RemedyError:
             self._delete_branch(branch)
             raise
         return PullRequest(
@@ -203,6 +206,21 @@ class GitLabHost:
             run_id=self._run_id,
             closed_at=None,
         )
+
+    def _open_merge_request(self, payload: dict[str, Any]) -> dict[str, Any]:
+        try:
+            return as_dict(self._call("POST", "/merge_requests", payload))
+        except VcsError as exc:
+            if not exc.outcome_unknown:
+                raise
+            # Deleting the branch would make GitLab close a merge request that does
+            # exist, and closed means "a person refused this fix".
+            params = {"source_branch": payload["source_branch"], "state": "opened"}
+            for item in self._pages("/merge_requests", params):
+                marker = parse_marker(str(item.get("description") or ""))
+                if marker is not None and marker.run == self._run_id:
+                    return item
+            raise
 
     def _commit(
         self, plan: CommitPlan, base_sha: str, branch: str, message: str
@@ -235,7 +253,24 @@ class GitLabHost:
             text = str(exc).lower()
             if "branch" in text and "already exists" in text:
                 raise BranchExistsError(f"branch {branch} already exists") from None
-            raise
+            own = self._own_commit(branch) if exc.outcome_unknown else None
+            if own is None:
+                raise
+            return own
+
+    def _own_commit(self, branch: str) -> dict[str, Any] | None:
+        """The commit of a request whose answer was lost, if GitLab did make it. An
+        orphan branch would block these issues in every later run."""
+        try:
+            data = self._call("GET", f"/repository/branches/{_part(branch)}")
+            commit = as_dict(as_dict(data).get("commit"))
+        except NotFoundError:
+            return None
+        except VcsError as exc:
+            log.error("branch %s may be left behind: %s", branch, exc)
+            return None
+        # The message names the run, so the branch of another run never matches.
+        return commit if self._run_id in str(commit.get("message")) else None
 
     def _check_commit(
         self, commit: dict[str, Any], plan: CommitPlan, base_sha: str
@@ -255,7 +290,7 @@ class GitLabHost:
                     and stored.get("x-gitlab-execute-filemode") == executable
                 )
             if not same:
-                raise VcsError(
+                raise StoredDifferentlyError(
                     f"GitLab stored something else than what was verified: {file.path}"
                 )
 
@@ -266,14 +301,19 @@ class GitLabHost:
                 f"{self._project}/repository/branches/{_part(branch)}",
                 headers=self._auth(),
             )
-        except VcsError as exc:
+        except NotFoundError:
+            return
+        except RemedyError as exc:
             log.error("could not delete branch %s after a failure: %s", branch, exc)
 
     # Attempts in the status issue
 
     def load_attempts(self) -> Sequence[Attempt]:
         issue = self._status_issue() if self._delivery.status_issue else None
-        return parse_status(str(issue.get("description") or "")) if issue else ()
+        if issue is None:
+            return ()
+        closed = issue.get("state") == "closed"
+        return parse_status(str(issue.get("description") or ""), closed=closed)
 
     def save_attempts(self, attempts: Sequence[Attempt]) -> None:
         if not self._delivery.status_issue:
@@ -309,7 +349,14 @@ class GitLabHost:
     def _identity(self) -> str:
         if self._login is None:
             response = self._api.request("GET", "/user", headers=self._auth())
-            self._login = str(as_dict(self._api.json_of(response))["username"])
+            user = as_dict(self._api.json_of(response))
+            self._login = str(user["username"])
+            # GitLab sends this field to administrators only.
+            if user.get("is_admin"):
+                log.warning(
+                    "GITLAB_TOKEN belongs to a GitLab administrator: use a project "
+                    "access token with role Developer"
+                )
         return self._login
 
     def _auth(self) -> dict[str, str]:
@@ -355,5 +402,6 @@ def _when(raw: object) -> datetime | None:
 
 def _no_quick_actions(text: str) -> str:
     """GitLab executes description lines such as `/merge`. The body quotes the model
-    and Sonar, so no line may start with a slash."""
-    return _QUICK_ACTION.sub(r"\1\\/", text)
+    and Sonar, so no line may start with a slash. GitLab drops carriage returns before
+    it looks for them."""
+    return _QUICK_ACTION.sub(r"\1\\/", text.replace("\r", ""))

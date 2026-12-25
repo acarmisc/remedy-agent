@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,14 @@ import pytest
 from pydantic import ValidationError
 
 from remedy.config.models import DeliveryConfig, RepoConfig
-from remedy.core.models import Issue, IssueGroup, PullRequestState, Severity
-from remedy.core.ports import BranchExistsError
+from remedy.core.models import (
+    Issue,
+    IssueGroup,
+    PullRequest,
+    PullRequestState,
+    Severity,
+)
+from remedy.core.ports import BranchExistsError, RemedyError
 from remedy.vcs.errors import VcsError
 from remedy.vcs.git import blob_sha
 from remedy.vcs.gitlab import GitLabHost
@@ -79,20 +86,75 @@ class Fake:
         return [path for verb, path, _ in self.calls if verb == method]
 
 
+class LostAnswers(Fake):
+    """Does what a POST to one of `lost` asks, or not, but always answers 502."""
+
+    def __init__(
+        self, base: str, *lost: str, run: str = "run42", done: bool = True
+    ) -> None:
+        super().__init__(base, GOOD)
+        self.lost, self.run, self.done = lost, run, done
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        reply = super().__call__(request)
+        path = request.url.raw_path.decode().partition("?")[0]
+        if request.method == "POST" and path.endswith(self.lost):
+            return httpx.Response(502)
+        if request.method != "GET":
+            return reply
+        if path.endswith("/merge_requests"):
+            text = render_marker(group="g1", run=self.run, fingerprints=["fp"])
+            found = [{"iid": 9, "web_url": "u9", "description": text}]
+            return httpx.Response(200, json=found if self.done else [])
+        assert path.endswith("/repository/branches/remedy%2Ffix-rule-x")
+        if not self.done:
+            return httpx.Response(404)
+        message = f"fix\n\nRemedy-Run: {self.run}"
+        commit = {"id": SHA, "parent_ids": [self.base], "message": message}
+        return httpx.Response(200, json={"commit": commit})
+
+
+def _send(
+    tmp_path: Path, make: Callable[[str], Fake], token: Callable[[], str] | None = None
+) -> tuple[Fake, PullRequest | Exception]:
+    url, base = make_remote(tmp_path, {"d/a.txt": b"one\n", "b.txt": b"two\n"})
+    fake = make(base)
+    host = _host(fake, tmp_path)
+    host._api._sleep = lambda _seconds: None
+    if token is not None:
+        host._token = token
+    with open_clone(tmp_path, url, base) as ws:
+        (ws.root / "d/a.txt").write_bytes(b"fixed\r\n")
+        try:
+            return fake, host.propose(
+                ws,
+                group=IssueGroup(id="g1", issues=(ISSUE,), fingerprints=("fp",)),
+                branch=BRANCH,
+                title="T",
+                body="b",
+                commit_message="m",
+                approved_diff=ws.diff(),
+            )
+        except RemedyError as exc:
+            return fake, exc
+
+
+ISSUE = Issue(
+    key="AX1",
+    rule="python:S100",
+    severity=Severity.HIGH,
+    message="m",
+    path="d/a.txt",
+    line=1,
+)
+
+
 def _propose(
     tmp_path: Path, stored: dict[str, tuple[bytes, str]], error: httpx.Response | None
 ) -> Fake:
     url, base = make_remote(tmp_path, {"d/a.txt": b"one\n", "b.txt": b"two\n"})
     fake = Fake(base, stored)
     fake.commit_error = error
-    issue = Issue(
-        key="AX1",
-        rule="python:S100",
-        severity=Severity.HIGH,
-        message="m",
-        path="d/a.txt",
-        line=1,
-    )
     with open_clone(tmp_path, url, base) as ws:
         (ws.root / "d/a.txt").write_bytes(b"fixed\r\n")
         (ws.root / "b.txt").unlink()
@@ -101,10 +163,10 @@ def _propose(
         try:
             _host(fake, tmp_path).propose(
                 ws,
-                group=IssueGroup(id="g1", issues=(issue,), fingerprints=("fp",)),
+                group=IssueGroup(id="g1", issues=(ISSUE,), fingerprints=("fp",)),
                 branch=BRANCH,
                 title="T" * 300,
-                body="Text\n/merge\n  /approve\na/b",
+                body="Text\n/merge\n  /approve\n\r/close\na/b",
                 commit_message="m",
                 approved_diff=ws.diff(),
             )
@@ -137,7 +199,9 @@ def test_the_commit_and_the_merge_request(tmp_path: Path) -> None:
 
 def test_text_can_not_run_quick_actions(tmp_path: Path) -> None:
     text = _propose(tmp_path, GOOD, None).body("/merge_requests")["description"]
-    assert not [line for line in text.splitlines() if line.strip().startswith("/")]
+    # GitLab deletes carriage returns before it looks for commands.
+    lines = text.replace("\r", "").split("\n")
+    assert not [line for line in lines if line.strip().startswith("/")]
     assert "\\/merge" in text and "a/b" in text
 
 
@@ -154,8 +218,9 @@ def test_text_can_not_run_quick_actions(tmp_path: Path) -> None:
 def test_a_commit_that_differs_is_removed(
     tmp_path: Path, stored: dict[str, tuple[bytes, str]]
 ) -> None:
-    with pytest.raises(VcsError, match="something else"):
+    with pytest.raises(VcsError, match="something else") as info:
         _propose(tmp_path, stored, None)
+    assert info.value.refused, "it would be paid for again every night"
     fake = FAKES[-1]
     assert not [p for p in fake.did("POST") if p.endswith("/merge_requests")]
     assert [p.rpartition("/")[2] for p in fake.did("DELETE")] == ["remedy%2Ffix-rule-x"]
@@ -176,8 +241,127 @@ def test_a_refused_commit_deletes_nothing(
     with pytest.raises(expected) as info:
         _propose(tmp_path, GOOD, error)
     assert type(info.value) is expected
+    assert getattr(info.value, "refused", False) == (expected is VcsError)
     assert FAKES[-1].did("DELETE") == [], "the branch may belong to another run"
     assert TOKEN not in str(info.value)
+
+
+COMMITS, REQUESTS = "/repository/commits", "/merge_requests"
+
+
+def test_a_commit_whose_answer_was_lost_is_used(tmp_path: Path) -> None:
+    fake, result = _send(tmp_path, lambda base: LostAnswers(base, COMMITS))
+    assert isinstance(result, PullRequest) and result.number == 3
+    assert len([p for p in fake.did("POST") if p.endswith(COMMITS)]) == 1
+    assert fake.did("DELETE") == []
+
+
+@pytest.mark.parametrize(("run", "done"), [("other", True), ("run42", False)])
+def test_a_lost_answer_never_touches_the_branch_of_another_run(
+    tmp_path: Path, run: str, done: bool
+) -> None:
+    fake, result = _send(
+        tmp_path, lambda base: LostAnswers(base, COMMITS, run=run, done=done)
+    )
+    assert isinstance(result, VcsError) and result.status_code == 502
+    assert fake.did("DELETE") == []
+    assert not [p for p in fake.did("POST") if p.endswith(REQUESTS)]
+
+
+def test_a_merge_request_whose_answer_was_lost_keeps_its_branch(
+    tmp_path: Path,
+) -> None:
+    fake, result = _send(tmp_path, lambda base: LostAnswers(base, REQUESTS))
+    assert isinstance(result, PullRequest) and result.number == 9
+    assert fake.did("DELETE") == [], "GitLab closes requests that lose their branch"
+
+
+@pytest.mark.parametrize(("run", "done"), [("other", True), ("run42", False)])
+def test_without_a_merge_request_of_this_run_the_branch_goes(
+    tmp_path: Path, run: str, done: bool
+) -> None:
+    fake, result = _send(
+        tmp_path, lambda base: LostAnswers(base, REQUESTS, run=run, done=done)
+    )
+    assert isinstance(result, VcsError)
+    assert len(fake.did("DELETE")) == 1
+
+
+def test_the_branch_goes_when_the_token_can_not_be_read(tmp_path: Path) -> None:
+    fakes: list[Fake] = []
+
+    def make(base: str) -> Fake:
+        fakes.append(Fake(base, GOOD))
+        return fakes[0]
+
+    failed: list[bool] = []
+
+    def token() -> str:
+        if fakes[0].did("HEAD") and not failed:
+            failed.append(True)
+            raise RemedyError("secret file is empty")
+        return TOKEN
+
+    fake, result = _send(tmp_path, make, token)
+    assert isinstance(result, RemedyError) and len(fake.did("DELETE")) == 1
+
+
+class Flaky(Fake):
+    """Answers the first request of one method and path end with `status`."""
+
+    def __init__(self, base: str, method: str, end: str, status: int) -> None:
+        super().__init__(base, {**GOOD, "d/a.txt": (b"other", "false")})
+        self.method, self.end, self.status = method, end, status
+        self.failed = False
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        reply = super().__call__(request)
+        path = request.url.path
+        if not self.failed and request.method == self.method and self.end in path:
+            self.failed = True
+            return httpx.Response(self.status, headers={"Retry-After": "1"})
+        return reply
+
+
+def test_the_clean_up_of_a_branch_is_retried(tmp_path: Path) -> None:
+    fake, result = _send(tmp_path, lambda b: Flaky(b, "DELETE", "/branches/", 503))
+    assert isinstance(result, VcsError) and len(fake.did("DELETE")) == 2
+
+
+@pytest.mark.parametrize(("status", "sent"), [(429, 2), (503, 1)])
+def test_only_a_rate_limited_post_is_sent_again(
+    tmp_path: Path, status: int, sent: int
+) -> None:
+    calls: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        calls.append(request)
+        return httpx.Response(status if len(calls) == 1 else 201, json={"iid": 1})
+
+    host = _host(handler, tmp_path)
+    host._api._sleep = lambda _seconds: None
+    try:
+        host._call("POST", "/issues", {})
+    except VcsError as exc:
+        assert exc.status_code == status
+    assert len(calls) == sent
+
+
+@pytest.mark.parametrize("admin", [True, False])
+def test_an_administrator_token_is_reported(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, admin: bool
+) -> None:
+    user = {"username": "bot", **({"is_admin": True} if admin else {})}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200, json=user if request.url.path[-5:] == "/user" else []
+        )
+
+    with caplog.at_level(logging.WARNING, logger="remedy.vcs"):
+        assert _host(handler, tmp_path).pull_requests() == ()
+    assert ("administrator" in caplog.text) is admin
+    assert TOKEN not in caplog.text
 
 
 def test_only_own_merge_requests_of_this_project_count(tmp_path: Path) -> None:
@@ -208,6 +392,22 @@ def test_only_own_merge_requests_of_this_project_count(tmp_path: Path) -> None:
     assert found[1].state is PullRequestState.MERGED and found[1].closed_at
     assert found[1].fingerprints == ("f",)
     assert found[5].state is PullRequestState.OPEN
+
+
+def test_branch_exists(tmp_path: Path) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        known = b"/repository/branches/remedy%2Fx" in request.url.raw_path
+        return httpx.Response(200 if known else 404, json={})
+
+    host = _host(handler, tmp_path)
+    assert host.branch_exists("remedy/x")
+    assert not host.branch_exists("remedy/y")
+
+
+def test_a_moved_project_is_an_error(tmp_path: Path) -> None:
+    host = _host(lambda _: httpx.Response(301, headers={"location": "/x"}), tmp_path)
+    with pytest.raises(VcsError, match="301"):
+        host.branch_exists("remedy/x")
 
 
 def test_read_file(tmp_path: Path) -> None:

@@ -36,6 +36,9 @@ def read_secret(name: Secret) -> str | None:
             value = Path(file).read_text(encoding="utf-8").strip()
         except OSError as exc:
             raise RemedyError(f"cannot read REMEDY_{name.value}_FILE") from exc
+        except UnicodeDecodeError:
+            # Not chained: this exception holds the bytes of the secret.
+            raise RemedyError(f"REMEDY_{name.value}_FILE is not UTF-8 text") from None
         if not value:
             raise RemedyError(f"REMEDY_{name.value}_FILE is empty")
         return value

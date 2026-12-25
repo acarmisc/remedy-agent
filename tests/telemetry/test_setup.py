@@ -33,6 +33,13 @@ def test_setup_without_endpoint_has_no_exporters(
     telemetry.flush()
 
 
+def test_two_runs_of_a_mission_share_one_metric_series() -> None:
+    # Prometheus' instance label comes from service.instance.id, random by default.
+    first, second = (otel._resource("1.0", "m1") for _ in range(2))
+    assert first == second
+    assert first.attributes["service.instance.id"] == "m1"
+
+
 def test_installed_sdk_providers_are_reused_without_a_second_exporter(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

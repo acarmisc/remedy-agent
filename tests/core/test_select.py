@@ -6,13 +6,15 @@ import pytest
 
 from remedy.config.models import GroupConfig, RuleFilter
 from remedy.core import pr_text
-from remedy.core.models import Attempt, PullRequest, PullRequestState, StopReason
+from remedy.core.models import Attempt, PullRequest, PullRequestState, StopReason, Usage
+from remedy.core.ports import RemedyError
 from remedy.core.select import (
     fingerprint,
     group,
     known_issues,
     rule_allowed,
 )
+from remedy.vcs.records import parse_status, status_body
 from tests.core import fakes as f
 
 NOW = datetime(2026, 12, 24, tzinfo=UTC)
@@ -109,3 +111,50 @@ def test_branch_name_is_a_safe_ref() -> None:
     item = group([f.issue(1, rule="external_clippy:needless..return~^")], GroupConfig())
     name = pr_text.branch_name("remedy/", item[0])
     assert name.startswith("remedy/external-clippy-needless-return-")
+
+
+def test_a_cost_nobody_configured_is_not_shown_as_free() -> None:
+    assert "unknown" in pr_text.cost(Usage(input_tokens=5))
+    assert pr_text.cost(Usage(input_tokens=5, cost_usd=1.5)) == "$1.50"
+
+
+def test_text_can_not_name_a_ticket() -> None:
+    assert "PROJ-1" not in pr_text.plain("Closes PROJ-123")
+
+
+def test_the_most_failed_issues_are_forgotten_last() -> None:
+    now = datetime.now(UTC)
+    old = [
+        Attempt(fingerprint=f"old{n}", reason=StopReason.TEST, count=3, last_at=now)
+        for n in range(5)
+    ]
+    new = [
+        Attempt(
+            fingerprint=f"{n:016x}",
+            reason=StopReason.TEST,
+            count=1,
+            last_at=now + timedelta(days=9),
+        )
+        for n in range(900)
+    ]
+    kept = {a.fingerprint for a in parse_status(status_body([*new, *old]))}
+    assert kept > {a.fingerprint for a in old}
+    assert len(kept) < 905
+
+
+def test_a_status_issue_without_its_record_is_an_error() -> None:
+    with pytest.raises(RemedyError, match="lost its record"):
+        parse_status("edited by hand")
+    assert parse_status("edited by hand", closed=True) == ()
+
+
+def test_a_new_failure_is_kept_when_the_record_is_full() -> None:
+    now = datetime.now(UTC)
+    full = [
+        Attempt(fingerprint=f"{n:016x}", reason=StopReason.TEST, count=2, last_at=now)
+        for n in range(900)
+    ]
+    new = Attempt(
+        fingerprint="new", reason=StopReason.TEST, count=1, last_at=now + timedelta(1)
+    )
+    assert new in parse_status(status_body([*full, new]))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import threading
 import time
@@ -35,10 +36,9 @@ from remedy.fixers.tools import ToolGuard, ToolState, build_tools
 
 ModelFactory = Callable[[str, tuple[str, ...]], Model]
 _POLL_SECONDS: Final = 0.05
+_STOP_SECONDS: Final = 10.0
 _CHECK_CAP_SECONDS: Final = 600.0
-_TOKEN_STOPS: Final = frozenset(
-    {"limit_total_tokens", "limit_output_tokens", "max_tokens"}
-)
+_TOKEN_STOPS: Final = frozenset({"limit_total_tokens", "limit_output_tokens"})
 _DONE_STOPS: Final = frozenset({"end_turn", "stop_sequence"})
 # Long tokens with both letters and digits look like keys. Plain identifiers do not.
 _SECRET_LIKE: Final = re.compile(r"(?=\S*\d)(?=\S*[A-Za-z])[A-Za-z0-9_\-./+=]{20,}")
@@ -147,9 +147,9 @@ class LlmFixer:
         watchdog = _Watchdog(request, stop_event)
         watchdog.start()
         try:
-            result = agent(prompt, limits=limits, cancel_signal=stop_event)
+            result = asyncio.run(_invoke(agent, prompt, limits, stop_event))
             record.result = result
-            raw = result.stop_reason
+            raw = result.stop_reason if result is not None else "cancelled"
         except MaxTokensReachedException:
             result, raw = None, "max_tokens"
         finally:
@@ -163,6 +163,26 @@ class LlmFixer:
 
     def _engine(self) -> Engine:
         return self._model.engine
+
+
+async def _invoke(
+    agent: Agent, prompt: str, limits: Limits, stop: threading.Event
+) -> AgentResult | None:
+    """Run the agent, or None when it does not stop by itself after `stop` is set.
+
+    The agent looks at the signal between chunks only. A gateway that keeps a stalled
+    call alive with comments sends none, and would hold the run for as long as it likes.
+    """
+    call = asyncio.ensure_future(
+        agent.invoke_async(prompt, limits=limits, cancel_signal=stop)
+    )
+    while not stop.is_set():
+        if (await asyncio.wait({call}, timeout=_POLL_SECONDS))[0]:
+            return call.result()
+    if not (await asyncio.wait({call}, timeout=_STOP_SECONDS))[0]:
+        call.cancel()
+        await asyncio.wait({call})
+    return None if call.cancelled() else call.result()
 
 
 class _Watchdog:
@@ -214,6 +234,8 @@ def _classify(
         return None, f"{len(state.edited)} file(s) changed in {state.edits} edit(s)"
     if raw == "cancelled":
         return StopReason.CANCELLED, "the agent was cancelled"
+    if raw == "max_tokens":
+        return StopReason.STUCK, "one reply was cut at model.max_output_tokens"
     if raw in _TOKEN_STOPS:
         return StopReason.TOKEN_BUDGET, f"token limit reached ({raw})"
     if raw == "limit_turns":
@@ -269,12 +291,7 @@ def _normalise(
     cost = 0.0
     price = prices.get(model_id)
     if price is not None:
-        cost = (
-            uncached * price.input
-            + output * price.output
-            + cache_read * price.cache_read
-            + cache_write * price.cache_write
-        ) / 1_000_000
+        cost = price.cost(uncached, output, cache_read, cache_write)
     return Usage(
         input_tokens=uncached,
         output_tokens=output,

@@ -23,11 +23,15 @@ class RunBudget:
         self._model = model
         self._clock = clock
         self._group = Usage()
+        self._first = True
         self.used = Usage()
         self.deadline = clock() + config.minutes_per_run * 60
 
     def start_group(self) -> None:
         self._group = Usage()
+        # A slow base leaves little time: that is not the fault of the first group.
+        in_time = self.seconds_left() >= self._config.minutes_per_run * 60 / 2
+        self._first = in_time and self.used == Usage()
 
     def spend(self, usage: Usage) -> None:
         self.used += usage
@@ -53,7 +57,7 @@ class RunBudget:
         dollars = self._dollars_left()
         price = self._model.prices.get(model_id) if self._model else None
         if dollars is not None and price is not None:
-            dearest_input = max(price.input, price.cache_write)
+            dearest_input = max(price.input, price.cache_write or 0)
             blended = dearest_input * (1 - _OUTPUT_SHARE) + price.output * _OUTPUT_SHARE
             if blended > 0:
                 limits.append(int(dollars * 1_000_000 / blended))
@@ -69,6 +73,14 @@ class RunBudget:
         if model_id is not None and self.attempt_tokens(model_id) < _MIN_USEFUL_TOKENS:
             return StopReason.TOKEN_BUDGET
         return None
+
+    def group_had_its_share(self) -> bool:
+        """The group had the whole run, or used all that one group may use. It would
+        run out again, unlike one that got what the others had left."""
+        if self._first:
+            return True
+        left = self._config.tokens_per_group - self._group.total_tokens
+        return left < _MIN_USEFUL_TOKENS
 
     def run_exhausted(self) -> StopReason | None:
         reason = self.exhausted()

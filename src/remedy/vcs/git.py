@@ -60,7 +60,7 @@ _NETWORK_ENV: Final = (
 _ZERO_SHA: Final = "0" * 40
 _SHA: Final = re.compile(r"[0-9a-f]{40}")
 _TIMEOUT_SECONDS: Final = 900.0
-_BLOB_BATCH: Final = 500
+_BLOB_BATCH: Final = 100
 _DIR_FLAGS: Final = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 _LINK_OR_FILE: Final = frozenset({errno.ELOOP, errno.ENOTDIR})
 _GIT_CONFIG: Final = (
@@ -160,8 +160,9 @@ class _Git:
         except OSError:
             raise VcsError("git is not available") from None
         if done.returncode not in accept:
-            detail = done.stderr.decode("utf-8", errors="replace")[:400]
-            raise VcsError(f"git {args[0]} failed: {_scrub(detail, secrets).strip()}")
+            # Scrub first: a cut could leave half of a secret that no longer matches.
+            detail = _scrub(done.stderr.decode("utf-8", errors="replace"), secrets)
+            raise VcsError(f"git {args[0]} failed: {detail[:400].strip()}")
         return done.stdout
 
     def cat_blobs(self, shas: Iterable[str]) -> dict[str, bytes]:
@@ -464,10 +465,13 @@ def _materialize(
     *,
     shared: bool = False,
 ) -> None:
-    blobs = git.cat_blobs(sha for _, mode, sha in entries if mode != GITLINK)
-    for path, mode, sha in entries:
-        data = b"" if mode == GITLINK else blobs[sha]
-        _write_entry(dest, path, mode, data, shared=shared)
+    # In batches: a large repository does not fit in the memory of the agent.
+    for start in range(0, len(entries), _BLOB_BATCH):
+        batch = entries[start : start + _BLOB_BATCH]
+        blobs = git.cat_blobs(sha for _, mode, sha in batch if mode != GITLINK)
+        for path, mode, sha in batch:
+            data = b"" if mode == GITLINK else blobs[sha]
+            _write_entry(dest, path, mode, data, shared=shared)
 
 
 def _base_entries(git: _Git, index: Path) -> dict[str, tuple[str, str]]:

@@ -33,6 +33,9 @@ def main() -> int:
     if mode == "sleep":
         time.sleep(60)
         return 0
+    if mode == "unparsed":
+        print("12:00:00.000 INFO  Load project settings")
+        print("12:00:01.123 " + config["log_line"])
     metadata = Path(props["sonar.scanner.metadataFilePath"])
     metadata.write_text(
         "\n".join(

@@ -10,6 +10,21 @@ class VcsError(RemedyError):
         super().__init__(message)
         self.status_code = status_code
 
+    @property
+    def refused(self) -> bool:
+        return self.status_code in (400, 409, 413, 422)
+
+    @property
+    def outcome_unknown(self) -> bool:
+        """No answer, or none that says whether the host did what was asked."""
+        return self.status_code is None or self.status_code >= 500
+
+
+class StoredDifferentlyError(VcsError):
+    """The host changed the content of the commit, and will change it again."""
+
+    refused = True
+
 
 class NotFoundError(VcsError):
     def __init__(self, message: str) -> None:

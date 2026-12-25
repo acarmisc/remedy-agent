@@ -246,3 +246,75 @@ CASES = (
         ),
     ),
 )
+
+FRONTEND_CASES = (
+    Case(
+        name="ts-void-hides-rejection",
+        rule="typescript:S3735",
+        message='Remove this use of the "void" operator.',
+        line=5,
+        source=(
+            "type Save = () => Promise<void>;\n"
+            "type Report = (error: unknown) => void;\n\n"
+            "export function onSave(save: Save, report: Report): () => void {\n"
+            "  return () => void save();\n}\n"
+        ),
+        gone=r"void save\(\)",
+        expect=(
+            "const seen: unknown[] = [];\nconst down = new Error('down');\n"
+            "const report = (e: unknown) => { seen.push(e); };\n"
+            "const click = target.onSave(async () => { throw down; }, report);\n"
+            "assert.equal(click(), undefined);\n"
+            "await new Promise((r) => setTimeout(r, 5));\n"
+            "assert.deepEqual(seen, [down]);"
+        ),
+    ),
+    Case(
+        name="ts-window-guard-on-server",
+        rule="typescript:S7764",
+        message="Prefer `globalThis` over `window`.",
+        line=2,
+        source=(
+            "export function pageUrl(): string {\n"
+            "  if (typeof window === 'undefined') return 'http://localhost/';\n"
+            "  return globalThis.location.href;\n}\n"
+        ),
+        gone=r"typeof window\b",
+        expect=(
+            "assert.equal(target.pageUrl(), 'http://localhost/');\n"
+            "const page = { window: globalThis, location: { href: 'https://a/' } };\n"
+            "Object.assign(globalThis, page);\n"
+            "assert.equal(target.pageUrl(), 'https://a/');"
+        ),
+    ),
+    Case(
+        name="ts-object-or-text-in-template",
+        rule="typescript:S6551",
+        message="'owner' will use Object's default stringification format "
+        "('[object Object]') when stringified.",
+        line=4,
+        source=(
+            "type Owner = string | { name: string };\n\n"
+            "export function label(owner: Owner): string {\n"
+            "  return `owner: ${owner}`;\n}\n"
+        ),
+        gone=r"string \{\n  return `owner: \$\{owner\}`",
+        expect=(
+            "assert.equal(target.label('team-a'), 'owner: team-a');\n"
+            "assert.equal(target.label({ name: 'team-b' }), 'owner: team-b');"
+        ),
+    ),
+    Case(
+        name="ts-replace-all-ignores-case",
+        rule="typescript:S7781",
+        message="Prefer `String#replaceAll()` over `String#replace()`.",
+        line=2,
+        source=(
+            "export function plain(html: string): string {\n"
+            "  return html.replace(/<br>/gi, ' ');\n}\n"
+        ),
+        gone=r"\.replace\(",
+        expect="assert.equal(target.plain('a<br>b<BR>c'), 'a b c');",
+    ),
+)
+"""Rules that are frequent in React and TypeScript applications."""
