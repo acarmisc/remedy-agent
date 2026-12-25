@@ -100,7 +100,7 @@ configuration are included. See [observability](docs/observability.md).
 - No Docker inside build or test commands.
 - Hostile code in the repository can falsify the output of its own tests. Review the pull requests.
 - **Licence:** SonarSource restricts the use of some analyzer output with AI tools. Read
-  [this note](docs/decisions/0003-sonar-licence.md) before using it at a customer.
+  [this note](docs/decisions/0003-sonar-licence.md) before regular use.
 
 ## Develop
 
