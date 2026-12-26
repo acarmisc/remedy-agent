@@ -55,7 +55,23 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/package-lock.json",
     "**/yarn.lock",
     "**/pnpm-lock.yaml",
+    "**/go.mod",
     "**/go.sum",
+    "**/go.work",
+    "**/go.work.sum",
+    "**/.golangci.y*ml",
+    "**/.golangci.toml",
+    "**/.golangci.json",
+    "**/Cargo.toml",
+    "**/Cargo.lock",
+    "**/rust-toolchain",
+    "**/rust-toolchain.toml",
+    "**/.cargo/**",
+    "**/clippy.toml",
+    "**/.clippy.toml",
+    "**/rustfmt.toml",
+    "**/.rustfmt.toml",
+    "**/build.rs",
     "**/.gitattributes",
     "**/.gitignore",
     "**/.gitmodules",
@@ -81,8 +97,16 @@ BUILT_IN_PROTECTED: tuple[str, ...] = (
     "**/justfile",
     "**/.justfile",
     "**/pom.xml",
+    "**/.mvn/**",
+    "**/mvnw",
+    "**/mvnw.cmd",
     "**/build.gradle*",
     "**/settings.gradle*",
+    "**/gradle.properties",
+    "**/gradle/wrapper/**",
+    "**/gradle/libs.versions.toml",
+    "**/gradlew",
+    "**/gradlew.bat",
     "**/*.csproj",
     "**/package.json",
     "**/npm-shrinkwrap.json",
@@ -206,6 +230,21 @@ SUPPRESSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
     ("nosec", re.compile(r"#\s*nosec\b", re.I)),
     ("@SuppressWarnings", re.compile(r"@suppresswarnings", re.I)),
+    ("@SuppressFBWarnings", re.compile(r"@suppressfbwarnings", re.I)),
+    ("Go lint ignore", re.compile(r"\blint:(?:file-)?ignore\b", re.I)),
+    (
+        "Go build constraint",
+        re.compile(r"^\s*//\s*(?:go:build\b|\+build\b)", re.I),
+    ),
+    ("revive disable", re.compile(r"\brevive:disable\b", re.I)),
+    (
+        "Rust allow/expect",
+        re.compile(
+            r"#!?\s*\[\s*(?:allow|expect)\s*\("
+            r"|\bcfg_attr\s*\([^\n]*\b(?:allow|expect)\s*\(",
+            re.I,
+        ),
+    ),
     ("eslint-disable", re.compile(r"eslint-disable", re.I)),
     (
         "eslint inline setting",
@@ -231,7 +270,10 @@ SUPPRESSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 _COVERS_NEXT = re.compile(
-    r"next|ts-ignore|ts-expect-error|biome-ignore|deno-lint-ignore|@suppresswarnings"
+    r"next|ts-ignore|ts-expect-error|biome-ignore|deno-lint-ignore"
+    r"|@suppress(?:fb)?warnings|lint:(?:file-)?ignore|revive:disable"
+    r"|#!?\s*\[\s*(?:allow|expect)\s*\("
+    r"|\bcfg_attr\s*\([^\n]*\b(?:allow|expect)\s*\("
     r"|@vue-(ignore|expect-error|skip)|no_type_check|nolint",
     re.I,
 )
@@ -283,7 +325,8 @@ SKIP_MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
         ),
     ),
     ("JUnit @Disabled/@Ignore", re.compile(r"@Disabled\b|@Ignore\b")),
-    ("Go t.Skip", re.compile(r"\bt\.Skipf?\(")),
+    ("Go t.Skip", re.compile(r"\bt\.Skip(?:f|Now)?\(")),
+    ("Rust #[ignore]", re.compile(r"#!?\s*\[\s*ignore\b")),
 )
 
 # Ordinary method names outside tests: `model.fit(x)`, `this.skip()` in a parser.

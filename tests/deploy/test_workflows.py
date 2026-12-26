@@ -97,6 +97,24 @@ def test_both_architectures_are_built_natively() -> None:
     assert "qemu" not in read_text(WORKFLOWS / "image.yml")
 
 
+def test_image_smoke_builds_java_go_and_rust_without_credentials() -> None:
+    text = read_text(WORKFLOWS / "image.yml")
+    for tool in (
+        "javac -d",
+        "go -C /tmp/go-project build",
+        "rustc /tmp/rust/main.rs",
+        "cargo clippy",
+        "env -i PATH=",
+        "JAVA_HOME=",
+        "RUSTUP_HOME=",
+        "RUSTUP_TOOLCHAIN=",
+        "GOTOOLCHAIN=",
+        "rust-toolchain.toml",
+        "--tmpfs /tmp:rw,exec",
+    ):
+        assert tool in text, tool
+
+
 def test_ci_builds_images_but_cannot_publish_them() -> None:
     job = _jobs(WORKFLOWS / "ci.yml")["image"]
     assert job["permissions"] == {"contents": "read"}

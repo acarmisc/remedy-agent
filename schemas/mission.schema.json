@@ -176,7 +176,7 @@
         },
         "playbooks": {
           "default": [],
-          "description": "Directories with your own python.md or javascript.md, added to the built-in expert notes",
+          "description": "Directories with your own <language>.md, added to the built-in expert notes",
           "items": {
             "type": "string"
           },

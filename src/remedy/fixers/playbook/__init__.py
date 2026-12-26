@@ -18,6 +18,9 @@ LANGUAGES: Final = {
     "python": "python",
     "javascript": "javascript",
     "typescript": "javascript",
+    "java": "java",
+    "go": "go",
+    "rust": "rust",
 }
 
 
@@ -45,6 +48,11 @@ def check_dirs(extra_dirs: Sequence[str]) -> None:
 
 def _select(text: str, wanted: set[str]) -> list[str]:
     general, *sections = re.split(r"^## ", text.strip(), flags=re.M)
-    chosen = [s for s in sections if wanted & set(s.partition("\n")[0].split())]
+    chosen = [
+        s
+        for s in sections
+        if (tokens := set(s.partition("\n")[0].split()))
+        and ("*" in tokens or wanted & tokens)
+    ]
     general = general.strip()
     return [*([general] if general else []), *(f"## {s.strip()}" for s in chosen)]

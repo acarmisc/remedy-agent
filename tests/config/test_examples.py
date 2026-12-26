@@ -23,7 +23,13 @@ SCHEMA = ROOT / "schemas" / "mission.schema.json"
 
 def test_all_examples_load_through_the_loader() -> None:
     names = load_missions(MISSIONS)
-    assert set(names) == {"python-service", "web-app"}
+    assert set(names) == {
+        "python-service",
+        "web-app",
+        "java-service",
+        "go-service",
+        "rust-service",
+    }
     for path in names.values():
         loaded = load_mission(path, defaults=DEFAULTS)
         assert loaded.mission.mode.value == "report"

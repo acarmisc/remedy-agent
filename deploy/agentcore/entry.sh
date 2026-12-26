@@ -19,6 +19,9 @@ umask 0002
 # `env -i`: the server must not even inherit the credentials. The process limit keeps a
 # fork bomb in a test away from the agent.
 env -i PATH="$PATH" HOME="$sandbox_home" JAVA_HOME="${JAVA_HOME:-}" \
+  RUSTUP_HOME="${RUSTUP_HOME:-}" \
+  RUSTUP_TOOLCHAIN="${RUSTUP_TOOLCHAIN:-}" \
+  GOTOOLCHAIN="${GOTOOLCHAIN:-}" \
   prlimit --nproc=4096 \
   setpriv --reuid 10002 --regid 10000 --clear-groups --no-new-privs \
   "$remedy" workspace --socket "$socket_dir/workspace.sock" --root "$work" \

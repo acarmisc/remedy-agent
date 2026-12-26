@@ -82,16 +82,40 @@ jobs:
 
       - name: Try the tools in the image
         run: |
-          docker run --rm --read-only --tmpfs /tmp --user 10002:10000 --entrypoint sh remedy-agent:test -euc '
-            uname -m; java -version; sonar-scanner --version
+          docker run --rm --read-only --tmpfs /tmp:rw,exec --user 10002:10000 --entrypoint sh remedy-agent:test -euc '
+            uname -m; java -version; javac -version; sonar-scanner --version
             python --version; uv --version; ruff --version
             node --version; npm --version; pnpm --version; yarn --version; biome --version
+            go version; rustc --version; cargo --version; cargo clippy --version
             mkdir /tmp/berry; echo "{\"packageManager\": \"yarn@4.9.1\"}" > /tmp/berry/package.json
             (cd /tmp/berry && test "$(HOME=/tmp corepack yarn --version)" = 4.9.1)
             printf "import fs from \"fs\";\nconsole.log(fs.sep);\n" > /tmp/a.ts
             biome lint --config-path=/opt/remedy/biome --write --unsafe \
               --only=style/useNodejsImportProtocol /tmp/a.ts
-            grep -q node:fs /tmp/a.ts'
+            grep -q node:fs /tmp/a.ts
+            clean() { env -i PATH="$PATH" HOME=/tmp JAVA_HOME="$JAVA_HOME" RUSTUP_HOME="$RUSTUP_HOME" RUSTUP_TOOLCHAIN="$RUSTUP_TOOLCHAIN" GOTOOLCHAIN="$GOTOOLCHAIN" "$@"; }
+            mkdir -p /tmp/java
+            printf "public class Hello { public static void main(String[] args) { System.out.println(\"ok\"); } }\n" > /tmp/java/Hello.java
+            clean javac -d /tmp/java /tmp/java/Hello.java
+            test "$(clean java -cp /tmp/java Hello)" = ok
+            mkdir -p /tmp/go-project
+            printf "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"ok\") }\n" > /tmp/go-project/main.go
+            clean go -C /tmp/go-project mod init example
+            clean go -C /tmp/go-project build -o hello .
+            test "$(/tmp/go-project/hello)" = ok
+            mkdir -p /tmp/rust
+            printf "fn main() { println!(\"ok\"); }\n" > /tmp/rust/main.rs
+            clean rustc /tmp/rust/main.rs -o /tmp/rust/hello
+            test "$(/tmp/rust/hello)" = ok
+            mkdir -p /tmp/rust-toolchain
+            printf "channel = \"nightly-2025-01-01\"\n" > /tmp/rust-toolchain/rust-toolchain.toml
+            (cd /tmp/rust-toolchain && clean rustc --version | grep -q "^rustc 1\.88\.0 ")
+            (cd /tmp/rust-toolchain && clean cargo --version | grep -q "^cargo 1\.88\.0 ")
+            mkdir -p /tmp/clippy/src
+            printf "[package]\nname = \"clippy\"\nversion = \"0.0.0\"\nedition = \"2021\"\n" > /tmp/clippy/Cargo.toml
+            printf "fn main() { println!(\"ok\"); }\n" > /tmp/clippy/src/main.rs
+            clean cargo clippy --manifest-path /tmp/clippy/Cargo.toml -- -D warnings
+            test "$(clean cargo run --quiet --manifest-path /tmp/clippy/Cargo.toml)" = ok'
 
       - name: Start the image as it is
         run: docker run --rm remedy-agent:test version

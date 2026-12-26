@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.0 - 2026-12-26
+
+- Initial deterministic language packs for Java, Go and Rust: rule-scoped playbooks, narrow example
+  missions, project-version facts and behavioural eval cases alongside the existing Python and JS/TS packs.
+- The combined runtime and AgentCore images now include a JDK, Go and Rust with Clippy. Rust Clippy runs only
+  in the credential-free report stage; the credentialed scanner cannot reach Cargo through `PATH`.
+- The diff policy protects the new languages' build and toolchain settings and refuses their suppression and
+  test-skip mechanisms.
+- Evals run real Java, Go and Rust compile/behaviour checks, with tool-specific skips for local development.
+- Language selection remains deterministic: no model-activated skills, remote instructions or sub-agents.
+- Java, Go and Rust still need verification against a real SonarQube and repository before nightly use.
+
 ## 0.0.3 - 2026-12-25
 
 - A model gateway that stops answering, or only keeps the connection alive, no longer holds a run past its

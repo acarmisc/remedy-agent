@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 import pytest
 
 from evals.cases import FRONTEND_CASES, Case
-from evals.run import passes
+from evals.run import missing_tools, passes
 
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="needs Node.js")
+
+def _skip_without_tool(case: Case) -> None:
+    language = case.language
+    assert language is not None
+    missing = missing_tools(language)
+    if missing:
+        pytest.skip(f"needs {', '.join(missing)}")
+
 
 # name: (text to replace, good fix, careless fix that silences the rule)
 FIXES = {
@@ -39,6 +45,7 @@ FIXES = {
 
 @pytest.mark.parametrize("case", FRONTEND_CASES, ids=lambda c: c.name)
 def test_case(case: Case, tmp_path: Path) -> None:
+    _skip_without_tool(case)
     old, good, careless = FIXES[case.name]
     target = tmp_path / case.file
     assert old in case.source

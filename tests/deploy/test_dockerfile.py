@@ -15,7 +15,9 @@ def _text() -> str:
 
 def _stage(name: str) -> str:
     match = re.search(
-        rf"^FROM .* AS {name}\n(.*?)(?=^FROM |\Z)", _text(), re.MULTILINE | re.DOTALL
+        rf"^FROM [^\n]* AS {name}\n(.*?)(?=^FROM |\Z)",
+        _text(),
+        re.MULTILINE | re.DOTALL,
     )
     assert match, name
     return match.group(0)
@@ -63,14 +65,59 @@ def test_scanner_is_generic_and_checked_for_java_and_native_code() -> None:
     assert "^.ELF" in scanner
 
 
-def test_runtime_has_both_languages_and_every_pin_is_in_scope() -> None:
+def test_runtime_has_all_toolchains_and_every_pin_is_in_scope() -> None:
     runtime = _stage("runtime")
-    for tool in ("/uv", "bin/node", "ruff==${RUFF_VERSION}", "biome@${BIOME_VERSION}"):
+    for tool in (
+        "/uv",
+        "bin/node",
+        "ruff==${RUFF_VERSION}",
+        "biome@${BIOME_VERSION}",
+        "COPY --from=jdk /opt/java/openjdk /opt/java/openjdk",
+        "COPY --from=go /usr/local/go /usr/local/go",
+        "COPY --from=rust /usr/local/rustup /usr/local/rustup",
+        "COPY --from=rust /usr/local/cargo/bin /opt/rust/bin",
+    ):
         assert tool in runtime, tool
     # A global ARG is empty inside a stage that does not declare it again.
     for pin in set(re.findall(r"\$\{([A-Z]+_VERSION)\}", runtime)):
         assert f"ARG {pin}\n" in runtime, pin
     assert "deploy/biome.json /opt/remedy/biome/biome.json" in runtime
+
+
+def test_rust_binaries_are_separate_from_node_in_shared_local_bin() -> None:
+    runtime = _stage("runtime")
+    assert "COPY --from=rust /usr/local/cargo/bin /opt/rust/bin" in runtime
+    assert "COPY --from=rust /usr/local/cargo/bin /usr/local/bin" not in runtime
+    assert "COPY --from=node /usr/local/bin/node /usr/local/bin/node" in runtime
+    path = re.search(r"PATH=([^\\\n]+)", _text())
+    assert path and "/opt/rust/bin" in path.group(1)
+    assert "/usr/local/bin" in path.group(1)
+
+
+def test_rust_stage_installs_clippy() -> None:
+    assert "rustup component add clippy" in _stage("rust")
+
+
+def test_runtime_pins_rust_and_go_toolchains_against_repository_files() -> None:
+    runtime = _stage("runtime")
+    versions = read_text(DEPLOY / "versions.env")
+    rust = re.search(r"^RUST_IMAGE=rust:(\d+\.\d+\.\d+)-", versions, re.M)
+    assert rust
+    assert f"RUSTUP_TOOLCHAIN={rust.group(1)}" in runtime
+    assert "GOTOOLCHAIN=local" in runtime
+
+
+def test_runtime_toolchain_environment_is_explicit() -> None:
+    text = _text()
+    assert "JAVA_HOME=/opt/java/openjdk" in text
+    assert "RUSTUP_HOME=/usr/local/rustup" in text
+    path = re.search(r"PATH=([^\\\n]+)", text)
+    assert path and all(
+        part in path.group(1)
+        for part in ("/opt/java/openjdk/bin", "/usr/local/go/bin", "/usr/local/bin")
+    )
+    # Cargo must use the sandbox HOME, not a shared global cache.
+    assert re.search(r"CARGO_HOME\s*=", text) is None
 
 
 def test_private_state_directory_is_owned_and_closed() -> None:

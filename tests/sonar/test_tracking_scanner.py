@@ -316,6 +316,42 @@ def test_scan_returns_task_id_and_keeps_token_out_of_argv(
     )
 
 
+def test_scanner_path_cannot_reach_cargo(
+    tmp_path: Path, scan_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "tree"
+    base.mkdir()
+    cargo_bin = tmp_path / "cargo-bin"
+    cargo_bin.mkdir()
+    (cargo_bin / "cargo").touch()
+    keep_bin = tmp_path / "keep-bin"
+    keep_bin.mkdir()
+    monkeypatch.setenv("PATH", os.pathsep.join((str(cargo_bin), str(keep_bin))))
+    make_scanner(tmp_path).scan(request_for(base), timeout=60)
+    log = json.loads(scan_env.read_text(encoding="utf-8"))
+    assert log["env_path"] == str(keep_bin)
+
+
+def test_scanner_path_keeps_node_when_rust_bin_is_separate(
+    tmp_path: Path, scan_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = tmp_path / "tree"
+    base.mkdir()
+    # Mirrors the image layout: /opt/rust/bin holds cargo, /usr/local/bin holds node.
+    rust_bin = tmp_path / "opt" / "rust" / "bin"
+    node_bin = tmp_path / "usr" / "local" / "bin"
+    rust_bin.mkdir(parents=True)
+    node_bin.mkdir(parents=True)
+    (rust_bin / "cargo").touch()
+    (rust_bin / "rustc").touch()
+    (node_bin / "node").touch()
+    monkeypatch.setenv("PATH", os.pathsep.join((str(rust_bin), str(node_bin))))
+    make_scanner(tmp_path).scan(request_for(base), timeout=60)
+    log = json.loads(scan_env.read_text(encoding="utf-8"))
+    assert log["env_path"] == str(node_bin)
+    assert str(rust_bin) not in log["env_path"]
+
+
 def test_a_log_that_can_not_be_checked_for_parse_errors_is_refused(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

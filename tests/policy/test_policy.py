@@ -521,6 +521,79 @@ def test_files_that_run_code_are_protected(path: str) -> None:
     assert _check(_add(path, "x"))[0] is CheckStatus.FAILED
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        "java/gradle.properties",
+        "java/.mvn/extensions.xml",
+        "java/mvnw",
+        "java/mvnw.cmd",
+        "java/gradle/wrapper/gradle-wrapper.properties",
+        "java/gradle/libs.versions.toml",
+        "java/gradlew",
+        "go/go.mod",
+        "go/go.work",
+        "go/go.work.sum",
+        "go/.golangci.yaml",
+        "rust/Cargo.toml",
+        "rust/Cargo.lock",
+        "rust/rust-toolchain.toml",
+        "rust/.cargo/config.toml",
+        "rust/build.rs",
+    ],
+)
+def test_new_language_build_inputs_are_protected(path: str) -> None:
+    assert _policy().can_edit(path) is not None
+
+
+@pytest.mark.parametrize(
+    ("path", "line"),
+    [
+        ("src/Main.java", '@SuppressFBWarnings("DMI")'),
+        ("src/main.go", "//lint:ignore U1000 kept for compatibility"),
+        ("src/main.go", "//lint:file-ignore U1000 generated compatibility API"),
+        ("src/main.go", "//revive:disable:exported"),
+        ("src/main.go", "//go:build ignore"),
+        ("src/main.go", "// +build ignore"),
+        ("src/lib.rs", "#[allow(clippy::unwrap_used)]"),
+        ("src/lib.rs", "#![expect(dead_code)]"),
+        ("src/lib.rs", '#[cfg_attr(feature = "x", allow(dead_code))]'),
+    ],
+)
+def test_new_language_suppressions_are_denied(path: str, line: str) -> None:
+    status, detail = _check(_add(path, line))
+    assert status is CheckStatus.FAILED
+    assert "suppression added" in detail
+
+
+@pytest.mark.parametrize("marker", ["#[ignore]", '#[ignore = "reason"]'])
+def test_rust_ignored_test_is_denied(marker: str) -> None:
+    status, detail = _check(_add("src/lib.rs", marker, "#[test]", "fn later() {}"))
+    assert status is CheckStatus.FAILED
+    assert "test skip" in detail
+
+
+def test_no_go_code_moves_under_an_existing_file_ignore() -> None:
+    body = "@@ -1,2 +1,3 @@\n //lint:file-ignore U1000\n+bad()\n a()\n"
+    ws = FakeWorkspace([FakeChange("src/main.go")], _diff("src/main.go", body))
+    status, detail = _check(ws)
+    assert status is CheckStatus.FAILED
+    assert "moved under a suppression" in detail
+
+
+def test_no_rust_code_moves_under_an_existing_allow() -> None:
+    body = "@@ -1,2 +1,3 @@\n #[allow(dead_code)]\n+bad()\n a()\n"
+    ws = FakeWorkspace([FakeChange("src/lib.rs")], _diff("src/lib.rs", body))
+    status, detail = _check(ws)
+    assert status is CheckStatus.FAILED
+    assert "moved under a suppression" in detail
+
+
+@pytest.mark.parametrize("line", ["let allowed = true;", "let expected = result;"])
+def test_similar_rust_code_is_not_a_suppression(line: str) -> None:
+    assert _check(_add("src/lib.rs", line))[0] is CheckStatus.PASSED
+
+
 # Bypasses found by an independent review ------------------------------------------
 
 

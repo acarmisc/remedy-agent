@@ -1,0 +1,66 @@
+# Go service: Sonar Go findings fixed by the model, with no deterministic fixer yet.
+# Report mode until you review a dry run and switch to `propose`.
+mission: go-service
+mode: report            # report | propose (propose opens draft pull requests)
+
+sonar:
+  project: acme_go-service
+  # branch: main        # reads one branch; needs Developer Edition or higher
+  path_prefix: ""       # set when the Sonar project covers a subdirectory
+
+repo:
+  slug: acme/go-service
+  base: main
+
+select:
+  rules:
+    # Exact keys. Keep this list equal to the sections covered by go.md.
+    allow:
+      - go:S100
+      - go:S117
+      - go:S978
+      - go:S108
+      - go:S1186
+      - go:S4663
+      - go:S1763
+      - go:S1192
+      - go:S1314
+      - go:S3776
+      - go:S134
+      - go:S107
+      - go:S1479
+      - go:S1821
+      - go:S1110
+      - go:S1125
+      - go:S1940
+      - go:S122
+      - go:S2757
+      - go:S1656
+      - go:S1764
+      - go:S1862
+      - go:S1871
+      - go:S3923
+      - go:S4144
+      - go:S1134
+      - go:S1135
+  paths:
+    # Safe paths for service code. go.mod, go.sum and *_test.go are protected
+    # globally; vendor, generated code and testdata stay out of the mission.
+    allow: ["cmd/**", "internal/**", "pkg/**", "*.go"]
+    deny:
+      - "**/vendor/**"
+      - "**/generated/**"
+      - "**/*.gen.go"
+      - "**/testdata/**"
+
+fix:
+  commands: []
+  llm: true
+  max_changed_lines: 120
+
+verify:
+  # Sonar rescans the tree after the fix; the same commands must pass before a PR.
+  # The image pins the Go toolchain; setup only downloads what go.mod already pins.
+  setup: ["go mod download"]
+  build: ["go vet ./..."]
+  test: ["go test ./..."]

@@ -8,7 +8,16 @@ from tests.deploy._files import DEPLOY, ROOT, WORKFLOWS, read_text
 
 VERSIONS = DEPLOY / "versions.env"
 DOCKERFILE = DEPLOY / "Dockerfile"
-IMAGE_KEYS = ("PYTHON_IMAGE", "UV_IMAGE", "JAVA_IMAGE", "SCANNER_IMAGE", "NODE_IMAGE")
+IMAGE_KEYS = (
+    "PYTHON_IMAGE",
+    "UV_IMAGE",
+    "JAVA_IMAGE",
+    "JDK_IMAGE",
+    "GO_IMAGE",
+    "RUST_IMAGE",
+    "SCANNER_IMAGE",
+    "NODE_IMAGE",
+)
 TOOLS = ("RUFF_VERSION", "BIOME_VERSION", "NPM_VERSION", "PNPM_VERSION", "YARN_VERSION")
 REQUIRED_KEYS = {*IMAGE_KEYS, *TOOLS}
 
@@ -35,6 +44,13 @@ def test_every_image_is_pinned_by_tag_and_not_latest() -> None:
         value = _pins()[key]
         assert ":" in value.rsplit("/", 1)[-1], f"{key} has no tag"
         assert not value.endswith(":latest"), key
+
+
+def test_toolchain_images_are_pinned_to_exact_versions() -> None:
+    pins = _pins()
+    assert re.fullmatch(r"golang:\d+\.\d+\.\d+-bookworm", pins["GO_IMAGE"])
+    assert re.fullmatch(r"rust:\d+\.\d+\.\d+-bookworm", pins["RUST_IMAGE"])
+    assert re.fullmatch(r"eclipse-temurin:21-jdk-jammy", pins["JDK_IMAGE"])
 
 
 def test_ruff_is_pinned_to_an_exact_version() -> None:

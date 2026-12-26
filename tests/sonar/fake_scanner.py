@@ -23,6 +23,7 @@ def main() -> int:
         "argv": sys.argv[2:],
         "cwd": os.getcwd(),
         "env_token_matches": os.environ.get("SONAR_TOKEN") == expect,
+        "env_path": os.environ.get("PATH", ""),
         "props": props,
     }
     Path(config["log"]).write_text(json.dumps(log), encoding="utf-8")

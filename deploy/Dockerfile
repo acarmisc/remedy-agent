@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 #
 # remedy-agent image. Two final targets:
-#   runtime    Python, Node.js, uv, npm, pnpm, yarn, ruff and Biome (default)
+#   runtime    Python, Node.js, Java, Go, Rust, uv, npm, pnpm, yarn, ruff and Biome (default)
 #   agentcore  the same, split into two users by an entry script, for AgentCore
 #
 # Versions come from deploy/versions.env. Build with `just image <target>` or CI, which pass
@@ -10,6 +10,9 @@
 ARG PYTHON_IMAGE
 ARG UV_IMAGE
 ARG JAVA_IMAGE
+ARG JDK_IMAGE
+ARG GO_IMAGE
+ARG RUST_IMAGE
 ARG SCANNER_IMAGE
 ARG NODE_IMAGE
 ARG RUFF_VERSION
@@ -27,6 +30,18 @@ FROM ${UV_IMAGE} AS uv
 # Temurin JRE 21: the scanner's generic distribution needs Java 21 for current servers.
 # The jammy userland (glibc 2.35) is older than bookworm (2.36), so the copied JRE runs here.
 FROM ${JAVA_IMAGE} AS jre
+
+# The JDK compiles repository Java. Same Jammy userland as the JRE so it runs here.
+FROM ${JDK_IMAGE} AS jdk
+
+# Official Go toolchain, copied without its base image's build tools.
+FROM ${GO_IMAGE} AS go
+
+# Official Rust image installs the minimal profile; clippy is a separate component.
+FROM ${RUST_IMAGE} AS rust
+RUN rustup component add clippy \
+    && rm -rf /usr/local/rustup/downloads /usr/local/rustup/tmp \
+    && chmod -R a+rX,a-w /usr/local/rustup /usr/local/cargo/bin
 
 # The scanner image is published for amd64 only, but its generic distribution is plain
 # Java and runs anywhere on the JRE above. Files are only copied out of it: a command in an
@@ -94,7 +109,8 @@ COPY --from=builder /app /app
 # The agent venv is NOT on PATH: a target repository's `python` must not resolve to the
 # agent's interpreter. Only the console script is linked in.
 ENV JAVA_HOME=/opt/java/openjdk \
-    PATH=/opt/sonar-scanner/bin:/opt/java/openjdk/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
+    RUSTUP_HOME=/usr/local/rustup \
+    PATH=/opt/sonar-scanner/bin:/opt/java/openjdk/bin:/usr/local/go/bin:/opt/rust/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp \
@@ -112,9 +128,12 @@ HEALTHCHECK NONE
 ENTRYPOINT ["tini", "--", "remedy"]
 CMD ["serve", "--host", "0.0.0.0", "--port", "8080", "--missions-dir", "/etc/remedy/missions"]
 
-# Default image: Python, JavaScript and TypeScript repositories, alone or mixed.
-# A compiler is needed for native modules (node-gyp) and Python source packages.
+# Default image: Python, JavaScript, TypeScript, Java, Go and Rust, alone or mixed.
+# Compilers are needed for native modules, Python source packages and the new toolchains.
 FROM base AS runtime
+# Repository toolchain files must not trigger rustup or Go downloads into the read-only image.
+ENV RUSTUP_TOOLCHAIN=1.88.0 \
+    GOTOOLCHAIN=local
 ARG RUFF_VERSION
 ARG BIOME_VERSION
 ARG PNPM_VERSION
@@ -123,6 +142,12 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends g++ make \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=uv /uv /uvx /usr/local/bin/
+# JDK replaces the scanner's JRE at the same location; Java 21 and the scanner keep working.
+COPY --from=jdk /opt/java/openjdk /opt/java/openjdk
+COPY --from=go /usr/local/go /usr/local/go
+# RUSTUP_HOME points at the read-only toolchain. CARGO_HOME stays unset so cargo uses the sandbox HOME.
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo/bin /opt/rust/bin
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
 # Corepack runs the yarn version that a repository pins in packageManager. Only its own
@@ -141,7 +166,8 @@ RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
        uv tool install "ruff==${RUFF_VERSION}" \
     && chmod -R a+rX /opt/uv-tools /opt/remedy \
     && node --version && npm --version && pnpm --version && yarn --version && corepack --version \
-    && ruff --version && biome --version
+    && ruff --version && biome --version \
+    && javac -version && go version && rustc --version && cargo --version && cargo clippy --version
 WORKDIR /app
 USER 10001:10001
 

@@ -142,8 +142,8 @@ class FixConfig(Section):
     allow_test_changes: bool = False
     playbooks: tuple[str, ...] = Field(
         default=(),
-        description="Directories with your own python.md or javascript.md, added to "
-        "the built-in expert notes",
+        description="Directories with your own <language>.md, added to the built-in "
+        "expert notes",
     )
 
 

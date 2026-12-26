@@ -47,7 +47,12 @@ from remedy.verify.sonar import SonarScanVerifier
 log = logging.getLogger(__name__)
 
 # Toolchain locations inside the image. They hold no credentials.
-TOOLCHAIN_ENV: Final = ("JAVA_HOME",)
+TOOLCHAIN_ENV: Final = (
+    "JAVA_HOME",
+    "RUSTUP_HOME",
+    "RUSTUP_TOOLCHAIN",
+    "GOTOOLCHAIN",
+)
 _HOST_SECRETS: Final = {
     "github": (Secret.GITHUB_TOKEN, Secret.GITHUB_APP_KEY),
     "gitlab": (Secret.GITLAB_TOKEN,),

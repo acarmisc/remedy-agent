@@ -1,0 +1,50 @@
+# Java service: a narrow set of Sonar findings fixed by the model, then verified
+# with the repository's Maven Wrapper. Report mode until you switch to `propose`
+# after a dry run.
+mission: java-service
+mode: report            # report | propose (propose opens draft pull requests)
+
+sonar:
+  project: acme_java-service
+  # branch: main        # reads one branch; needs Developer Edition or higher
+  path_prefix: ""       # set when the Sonar project covers a subdirectory
+
+repo:
+  slug: acme/java-service
+  base: main
+
+select:
+  # Exact keys. Start narrow, then add families as the playbook grows.
+  rules:
+    allow:
+      - java:S1481    # unused local variable
+      - java:S1118    # utility class constructor
+      - java:S1155    # isEmpty() instead of size() == 0
+      - java:S1066    # collapsible if
+      - java:S1128    # unused import
+      - java:S1854    # dead store
+      - java:S1172    # unused method parameter
+      - java:S1192    # duplicated string literal
+  # The default severities omit LOW, where style rules can live.
+  severities: [BLOCKER, HIGH, MEDIUM, LOW]
+  paths:
+    allow: ["src/main/java/**"]
+    deny: ["**/target/**", "**/build/**", "**/generated/**"]
+
+fix:
+  # No deterministic fixer yet: every change goes through the model.
+  commands: []
+  llm: true
+  max_changed_lines: 120
+
+verify:
+  # Maven Wrapper is expected at the repository root. Compile before the scan so
+  # target/classes exists, then run tests so target/test-classes exists too.
+  build: ["./mvnw -B -DskipTests compile"]
+  test: ["./mvnw -B test"]
+  scanner_properties:
+    # The standalone scanner does not infer Maven paths.
+    sonar.sources: "src/main/java"
+    sonar.tests: "src/test/java"
+    sonar.java.binaries: "target/classes"
+    sonar.java.test.binaries: "target/test-classes"

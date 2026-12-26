@@ -4,6 +4,25 @@ behaviour around the finding, not only the finding. `gone` must no longer match.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Final, Literal
+
+Language = Literal["python", "typescript", "java", "go", "rust"]
+
+_RULE_LANGUAGES: Final[dict[str, Language]] = {
+    "python": "python",
+    "typescript": "typescript",
+    "javascript": "typescript",
+    "java": "java",
+    "go": "go",
+    "rust": "rust",
+}
+_FILES: Final[dict[Language, str]] = {
+    "python": "target.py",
+    "typescript": "target.ts",
+    "java": "Target.java",
+    "go": "target.go",
+    "rust": "target.rs",
+}
 
 
 @dataclass(frozen=True)
@@ -17,10 +36,24 @@ class Case:
     expect: str
     decline: bool = False
     """The finding is wrong here, so leaving the file alone is the right answer."""
+    language: Language | None = None
+    """Code language; derived from the rule repository when omitted."""
+    filename: str | None = None
+
+    def __post_init__(self) -> None:
+        if self.language is None:
+            repository = self.rule.partition(":")[0]
+            if repository not in _RULE_LANGUAGES:
+                raise ValueError(f"unknown rule repository: {repository}")
+            object.__setattr__(self, "language", _RULE_LANGUAGES[repository])
 
     @property
     def file(self) -> str:
-        return "target.py" if self.rule.startswith("python:") else "target.ts"
+        if self.filename is not None:
+            return self.filename
+        if self.language is None:
+            raise ValueError("case has no language")
+        return _FILES[self.language]
 
 
 CASES = (
@@ -246,6 +279,102 @@ CASES = (
         ),
     ),
 )
+
+LANGUAGE_CASES = (
+    Case(
+        name="java-unused-local-keeps-call",
+        rule="java:S1481",
+        message="Remove the unused local variable.",
+        line=5,
+        source=(
+            "public class Target {\n"
+            "  static int calls;\n"
+            "  static int record() { calls++; return 1; }\n"
+            "  public static int run() {\n"
+            "    int ignored = record();\n    return 5;\n  }\n}\n"
+        ),
+        gone=r"int\s+ignored",
+        expect=(
+            "Target.calls = 0;\n"
+            "if (Target.run() != 5 || Target.calls != 1) "
+            'throw new AssertionError("record call was lost");'
+        ),
+    ),
+    Case(
+        name="java-emptiness-keeps-polarity",
+        rule="java:S1155",
+        message="Use isEmpty() to test for emptiness.",
+        line=3,
+        source=(
+            "import java.util.*;\npublic class Target {\n"
+            "  public static boolean present(List<String> items) {\n"
+            "    return items.size() > 0;\n  }\n}\n"
+        ),
+        gone=r"items\.size\(\)\s*>\s*0",
+        expect=(
+            "if (Target.present(java.util.List.of())) "
+            'throw new AssertionError("empty");\n'
+            'if (!Target.present(java.util.List.of("x"))) '
+            'throw new AssertionError("not empty");'
+        ),
+    ),
+    Case(
+        name="go-bool-comparison-keeps-input",
+        rule="go:S1125",
+        message="Omit the redundant Boolean literal.",
+        line=3,
+        source=(
+            "package target\n\nfunc Enabled(flag bool) bool {\n"
+            "\treturn flag == true\n}\n"
+        ),
+        gone=r"flag\s*==\s*true",
+        expect=(
+            'if Enabled(false) { t.Fatal("false input became true") }\n'
+            'if !Enabled(true) { t.Fatal("true input became false") }'
+        ),
+    ),
+    Case(
+        name="go-self-comparison-detects-nan",
+        rule="go:S1764",
+        message="The two sides of this comparison are identical.",
+        line=3,
+        source=(
+            "package target\n\nfunc IsNumber(x float64) bool {\n\treturn x == x\n}\n"
+        ),
+        gone=r"x\s*==\s*x",
+        expect=(
+            "var zero float64\nnan := zero / zero\n"
+            'if IsNumber(nan) { t.Fatal("NaN accepted") }\n'
+            'if !IsNumber(1) { t.Fatal("number rejected") }'
+        ),
+    ),
+    Case(
+        name="rust-unwrap-becomes-none",
+        rule="rust:clippy_unwrap_used",
+        message="Do not unwrap an Option that can be empty.",
+        line=2,
+        source=(
+            "pub fn first(values: &[i32]) -> Option<i32> {\n"
+            "    Some(*values.first().unwrap())\n}\n"
+        ),
+        gone=r"\.unwrap\s*\(",
+        expect=(
+            "assert_eq!(target::first(&[]), None);\n"
+            "assert_eq!(target::first(&[7]), Some(7));"
+        ),
+    ),
+    Case(
+        name="rust-length-zero-keeps-meaning",
+        rule="rust:clippy_len_zero",
+        message="Use is_empty() instead of comparing len() with zero.",
+        line=2,
+        source=("pub fn empty(values: &[i32]) -> bool {\n    values.len() == 0\n}\n"),
+        gone=r"\.len\(\)\s*==\s*0",
+        expect=("assert!(target::empty(&[]));\nassert!(!target::empty(&[1]));"),
+    ),
+)
+"""First Java, Go and Rust packs; every wrong fix must fail its behaviour check."""
+
 
 FRONTEND_CASES = (
     Case(
