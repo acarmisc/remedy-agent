@@ -26,6 +26,7 @@ class Mode(StrEnum):
 
 
 RuleKey = Annotated[str, Field(pattern=RULE)]
+GitLabUsername = Annotated[str, Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$")]
 
 
 class RuleFilter(Section):
@@ -195,6 +196,12 @@ class DeliveryConfig(Section):
         description="Remember failed attempts in one issue of the repository, so that "
         "the same issues are not tried every night. On GitHub it needs Issues: write",
     )
+    reviewers: tuple[GitLabUsername, ...] = Field(
+        default=(),
+        description="GitLab usernames set as reviewers when a merge request is opened, "
+        "so that the review bot starts. Needs repo.host: gitlab. GitLab CE keeps only "
+        "one reviewer per merge request",
+    )
 
 
 class Price(Section):
@@ -276,6 +283,8 @@ class Mission(Section):
 
     @model_validator(mode="after")
     def _consistent(self) -> Mission:
+        if self.delivery.reviewers and self.repo.host != "gitlab":
+            raise ValueError("delivery.reviewers needs repo.host: gitlab")
         if self.mode is Mode.REPORT:
             return self
         if self.fix.llm and self.model is None:

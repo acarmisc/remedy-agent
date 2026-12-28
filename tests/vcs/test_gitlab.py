@@ -33,12 +33,14 @@ SHA = "a" * 40
 Handler = Callable[[httpx.Request], httpx.Response]
 
 
-def _host(handler: Handler, tmp_path: Path) -> GitLabHost:
+def _host(
+    handler: Handler, tmp_path: Path, reviewers: tuple[str, ...] = ()
+) -> GitLabHost:
     return GitLabHost(
         RepoConfig(
             host="gitlab", slug="group/sub/app", git_url="https://git.example.com"
         ),
-        DeliveryConfig(),
+        DeliveryConfig(reviewers=reviewers),
         lambda: TOKEN,
         tmp_path / "work",
         "run42",
@@ -53,13 +55,21 @@ class Fake:
         self.base, self.stored = base, stored
         self.calls: list[tuple[str, str, Any]] = []
         self.commit_error: httpx.Response | None = None
+        # Exact username matches, as GET /users?username= answers them.
+        self.users: dict[str, list[dict[str, Any]]] = {
+            "review-bot": [{"id": 7, "username": "review-bot"}]
+        }
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         path = request.url.raw_path.decode().partition("?")[0]
-        assert path.startswith("/api/v4/projects/group%2Fsub%2Fapp/"), path
         assert request.headers["private-token"] == TOKEN
         body = json.loads(request.content) if request.content else None
         self.calls.append((request.method, path, body))
+        if path == "/api/v4/users":
+            return httpx.Response(
+                200, json=self.users.get(request.url.params["username"], [])
+            )
+        assert path.startswith("/api/v4/projects/group%2Fsub%2Fapp/"), path
         if request.method == "HEAD":
             name = path.rpartition("/")[2].replace("%2F", "/")
             if name not in self.stored:
@@ -115,11 +125,14 @@ class LostAnswers(Fake):
 
 
 def _send(
-    tmp_path: Path, make: Callable[[str], Fake], token: Callable[[], str] | None = None
+    tmp_path: Path,
+    make: Callable[[str], Fake],
+    token: Callable[[], str] | None = None,
+    reviewers: tuple[str, ...] = (),
 ) -> tuple[Fake, PullRequest | Exception]:
     url, base = make_remote(tmp_path, {"d/a.txt": b"one\n", "b.txt": b"two\n"})
     fake = make(base)
-    host = _host(fake, tmp_path)
+    host = _host(fake, tmp_path, reviewers)
     host._api._sleep = lambda _seconds: None
     if token is not None:
         host._token = token
@@ -437,3 +450,44 @@ def test_addresses() -> None:
         RepoConfig(slug="a/b/c")
     with pytest.raises(ValidationError, match="same server"):
         RepoConfig(host="gitlab", slug="a/b", api_url="https://api.github.com")
+
+
+def test_reviewers_are_in_the_request_that_opens_the_merge_request(
+    tmp_path: Path,
+) -> None:
+    fake, result = _send(
+        tmp_path, lambda base: Fake(base, GOOD), reviewers=("review-bot",)
+    )
+    assert isinstance(result, PullRequest)
+    assert fake.body(REQUESTS)["reviewer_ids"] == [7]
+    assert fake.did("PUT") == [] and fake.did("PATCH") == []
+
+
+def test_without_reviewers_the_request_has_no_reviewer_field(tmp_path: Path) -> None:
+    fake, result = _send(tmp_path, lambda base: Fake(base, GOOD))
+    assert isinstance(result, PullRequest)
+    assert "reviewer_ids" not in fake.body(REQUESTS)
+    assert not [p for p in fake.did("GET") if p.endswith("/users")]
+
+
+@pytest.mark.parametrize(
+    "users",
+    [
+        {},
+        {"review-bot": [{"id": 7, "username": "review-botx"}]},
+        {"review-bot": [{"id": 7, "username": "review-bot"}] * 2},
+    ],
+    ids=["unknown", "not an exact match", "two matches"],
+)
+def test_a_reviewer_that_is_not_one_user_fails_before_the_commit(
+    tmp_path: Path, users: dict[str, list[dict[str, Any]]]
+) -> None:
+    def make(base: str) -> Fake:
+        fake = Fake(base, GOOD)
+        fake.users = users
+        return fake
+
+    fake, result = _send(tmp_path, make, reviewers=("review-bot",))
+    assert isinstance(result, VcsError) and "review-bot" in str(result)
+    assert fake.did("POST") == [] and fake.did("DELETE") == []
+    assert TOKEN not in str(result)

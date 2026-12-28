@@ -124,6 +124,16 @@
           "title": "Retry After Days",
           "type": "integer"
         },
+        "reviewers": {
+          "default": [],
+          "description": "GitLab usernames set as reviewers when a merge request is opened, so that the review bot starts. Needs repo.host: gitlab. GitLab CE keeps only one reviewer per merge request",
+          "items": {
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}$",
+            "type": "string"
+          },
+          "title": "Reviewers",
+          "type": "array"
+        },
         "status_issue": {
           "default": true,
           "description": "Remember failed attempts in one issue of the repository, so that the same issues are not tried every night. On GitHub it needs Issues: write",
@@ -737,6 +747,7 @@
         "max_open_prs": 3,
         "merged_cooldown_days": 7,
         "retry_after_days": 14,
+        "reviewers": [],
         "status_issue": true
       }
     },

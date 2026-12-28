@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- GitLab: `delivery.reviewers` sets reviewers on each new merge request, so that a review bot starts on it. Needs `repo.host: gitlab`, and an unknown username stops the run before any commit.
+
 ## 0.1.0 - 2026-12-26
 
 - Initial deterministic language packs for Java, Go and Rust: rule-scoped playbooks, narrow example

@@ -422,3 +422,42 @@ def test_find_mission_unknown_name(tmp_path: Path) -> None:
     write(tmp_path, "demo.yaml", BASE)
     with pytest.raises(ConfigError, match="no mission named"):
         find_mission(tmp_path, "other")
+
+
+# --- delivery.reviewers ---------------------------------------------------------
+
+GITLAB = BASE.replace("repo:\n", "repo:\n  host: gitlab\n")
+
+
+def test_reviewers_are_refused_on_github(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match=r"needs repo\.host: gitlab"):
+        loaded(tmp_path, "delivery:\n  reviewers: [review-bot]\n")
+
+
+def test_reviewers_are_kept_on_gitlab(tmp_path: Path) -> None:
+    path = write(
+        tmp_path, "demo.yaml", GITLAB + "delivery:\n  reviewers: [review-bot]\n"
+    )
+    assert load_mission(path).mission.delivery.reviewers == ("review-bot",)
+
+
+@pytest.mark.parametrize("name", ["-bot", "@bot", "a/b", "bot name", ""])
+def test_malformed_reviewer_names_are_refused(tmp_path: Path, name: str) -> None:
+    path = write(
+        tmp_path, "demo.yaml", GITLAB + f"delivery:\n  reviewers: [{name!r}]\n"
+    )
+    with pytest.raises(ConfigError, match="reviewers"):
+        load_mission(path)
+
+
+def test_repository_cannot_set_reviewers(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="unknown key"):
+        apply_overrides(loaded(tmp_path), b"delivery:\n  reviewers: [review-bot]\n")
+
+
+def test_repository_narrowing_keeps_reviewers(tmp_path: Path) -> None:
+    path = write(
+        tmp_path, "demo.yaml", GITLAB + "delivery:\n  reviewers: [review-bot]\n"
+    )
+    narrowed = apply_overrides(load_mission(path), b"max_open_prs: 1\n")
+    assert narrowed.mission.delivery.reviewers == ("review-bot",)

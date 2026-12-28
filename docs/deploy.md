@@ -123,6 +123,8 @@ offers it from Premium; on your own server any licence has it.
 - The server needs https and a recent GitLab: the agent compares every committed file with what it
   verified, through headers that old versions do not send. If they are missing, it deletes its branch.
 - Push rules on commit messages or branch names apply to the agent too. The log quotes the refusal.
+- To start a review bot on each merge request, list its GitLab username in `delivery.reviewers`. The agent
+  sets it in the request that opens the merge request. GitLab CE keeps only one reviewer per merge request.
 
 ## Large repositories
 

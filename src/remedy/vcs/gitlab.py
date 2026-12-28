@@ -24,7 +24,7 @@ from remedy.core.models import Attempt, IssueGroup, PullRequest, PullRequestStat
 from remedy.core.ports import BranchExistsError, RemedyError, Workspace
 from remedy.vcs.errors import NotFoundError, StoredDifferentlyError, VcsError
 from remedy.vcs.git import CommitPlan, blob_sha, clone
-from remedy.vcs.http import Api, as_dict
+from remedy.vcs.http import Api, as_dict, as_list
 from remedy.vcs.records import (
     MAX_HISTORY,
     MAX_READ_BYTES,
@@ -179,20 +179,25 @@ class GitLabHost:
             group=group.id, run=self._run_id, fingerprints=group.fingerprints
         )
         plan = approved_plan(workspace, approved_diff)
+        # Before the commit: an unknown reviewer must not leave a branch behind.
+        reviewers = self._reviewer_ids()
         commit = self._commit(plan, workspace.base_sha, branch, commit_message)
         try:
             self._check_commit(commit, plan, workspace.base_sha)
             draft = "Draft: " if self._delivery.draft else ""
-            merge_request = self._open_merge_request(
-                {
-                    "source_branch": branch,
-                    "target_branch": self._repo.base,
-                    "title": f"{draft}{title}"[:TITLE_LIMIT],
-                    "description": fit_body(_no_quick_actions(body), marker),
-                    "labels": ",".join(self._delivery.labels),
-                    "remove_source_branch": True,
-                }
-            )
+            request: dict[str, Any] = {
+                "source_branch": branch,
+                "target_branch": self._repo.base,
+                "title": f"{draft}{title}"[:TITLE_LIMIT],
+                "description": fit_body(_no_quick_actions(body), marker),
+                "labels": ",".join(self._delivery.labels),
+                "remove_source_branch": True,
+            }
+            # Reviewers must be in the POST that opens the merge request: the review
+            # bot starts only on the open event of a non-draft merge request.
+            if reviewers:
+                request["reviewer_ids"] = reviewers
+            merge_request = self._open_merge_request(request)
         except RemedyError:
             self._delete_branch(branch)
             raise
@@ -221,6 +226,24 @@ class GitLabHost:
                 if marker is not None and marker.run == self._run_id:
                     return item
             raise
+
+    def _reviewer_ids(self) -> list[int]:
+        """Ids of `delivery.reviewers`. `/users` is an instance path, so it is called
+        on the API base, not on the project."""
+        ids: list[int] = []
+        for name in dict.fromkeys(self._delivery.reviewers):
+            response = self._api.request(
+                "GET", "/users", headers=self._auth(), params={"username": name}
+            )
+            found = [
+                as_dict(user)
+                for user in as_list(self._api.json_of(response))
+                if as_dict(user).get("username") == name
+            ]
+            if len(found) != 1:
+                raise VcsError(f"delivery.reviewers: {name!r} is not one GitLab user")
+            ids.append(int(found[0]["id"]))
+        return ids
 
     def _commit(
         self, plan: CommitPlan, base_sha: str, branch: str, message: str
