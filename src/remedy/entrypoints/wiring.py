@@ -41,7 +41,7 @@ from remedy.vcs.auth import TokenProvider
 from remedy.vcs.github import GitHubHost
 from remedy.vcs.gitlab import GitLabHost
 from remedy.verify.policy import DiffPolicy
-from remedy.verify.scanner import SonarScanner
+from remedy.verify.scanner import SonarApi, SonarScanner
 from remedy.verify.sonar import SonarScanVerifier
 
 log = logging.getLogger(__name__)
@@ -99,6 +99,7 @@ def build_run(
             sonar_client(mission.sonar, Secret.SONAR_SCAN) as scan,
         ):
             read.warn_if_admin(Secret.SONAR_READ.value)
+            _warn_other_branch(read, mission)
             if mission.mode is Mode.PROPOSE:
                 scan.warn_if_admin(Secret.SONAR_SCAN.value)
             yield Run(
@@ -127,6 +128,27 @@ def _check_directories(mission: Mission) -> None:
             "isolation is 'process': repository code runs as this user and could read "
             "its credentials. Use sidecar or uid outside local development"
         )
+
+
+def _warn_other_branch(client: SonarApi, mission: Mission) -> None:
+    """Without `sonar.branch` the issues are those of Sonar's main branch. When Sonar
+    has the base branch as another one, they may be old. A warning never ends a run."""
+    if mission.sonar.branch is not None:
+        return
+    try:
+        listed = client.get(
+            "/api/project_branches/list", {"project": mission.sonar.project}
+        )
+    except RemedyError as exc:
+        log.warning("could not list the Sonar branches: %s", exc)
+        return
+    for item in listed.get("branches", []):
+        if item.get("name") == mission.repo.base and not item.get("isMain"):
+            log.warning(
+                "issues come from the main branch of Sonar, not from repo.base: "
+                "set sonar.branch to %s",
+                mission.repo.base,
+            )
 
 
 def _source(mission: Mission, client: SonarClient) -> IssueSource:
