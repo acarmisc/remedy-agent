@@ -4,7 +4,7 @@ Reads issues from your SonarQube, fixes them, proves each fix with your build, y
 second Sonar analysis, and opens a draft pull request on GitHub or a draft merge request on GitLab. It runs as a Kubernetes CronJob or on
 Amazon Bedrock AgentCore, with any OpenAI-compatible model endpoint or Bedrock.
 
-> **Status: 0.1.0, early.** It has opened draft merge requests on one real project, with SonarQube Community
+> **Status: 0.2.0, early.** It has opened draft merge requests on one real project, with SonarQube Community
 > Build and GitLab. It has not run yet against a real GitHub repository. See
 > [what is verified](docs/decisions/0001-verification-status.md) before you rely on it.
 

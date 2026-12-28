@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 - 2026-12-28
 
 - GitLab: `delivery.reviewers` sets reviewers on each new merge request, so that a review bot starts on it. Needs `repo.host: gitlab`, and an unknown username stops the run before any commit.
 
