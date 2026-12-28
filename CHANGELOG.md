@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- A run warns when `sonar.branch` is not set and Sonar has `repo.base` as a branch that is not its main one.
+  The issues then came from another branch, and could be fixed already.
+
 ## 0.2.0 - 2026-12-28
 
 - GitLab: `delivery.reviewers` sets reviewers on each new merge request, so that a review bot starts on it. Needs `repo.host: gitlab`, and an unknown username stops the run before any commit.
